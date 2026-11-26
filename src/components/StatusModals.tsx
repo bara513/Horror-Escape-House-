@@ -1,0 +1,182 @@
+import type { HudSnapshot } from '../game/types';
+
+interface StatusModalsProps {
+  hud: HudSnapshot;
+  onResume: () => void;
+  onRestart: () => void;
+  onTitle: () => void;
+}
+
+export function StatusModals({
+  hud,
+  onResume,
+  onRestart,
+  onTitle,
+}: StatusModalsProps) {
+  if (hud.gameState === 'paused') {
+    return (
+      <div
+        className="fixed inset-0 z-30 flex items-center justify-center p-4"
+        style={{ backgroundColor: 'rgba(6, 7, 10, 0.78)' }}
+      >
+        <div
+          className="w-full max-w-sm rounded-lg border p-6 text-center shadow-[0_18px_50px_rgba(0,0,0,0.9)]"
+          style={{
+            backgroundColor: '#16110e',
+            borderColor: 'rgba(212, 162, 76, 0.45)',
+          }}
+        >
+          <h2 className="font-display-horror text-3xl font-bold text-[#f3e9d6] mb-1">
+            اللعبة متوقفة
+          </h2>
+          <p className="text-xs font-semibold text-[#a99880] mb-6">
+            اليوم {hud.day} من {hud.maxDays} · الأقفال المفتوحة {hud.locksUnlockedCount}/4
+          </p>
+
+          <div className="flex flex-col gap-3">
+            <button
+              type="button"
+              onClick={onResume}
+              className="w-full py-2.5 rounded border text-base font-extrabold cursor-pointer"
+              style={{
+                backgroundColor: '#8a1c1c',
+                borderColor: '#d4a24c',
+                color: '#fdf6ea',
+              }}
+            >
+              استئناف اللعب
+            </button>
+            <button
+              type="button"
+              onClick={onRestart}
+              className="w-full py-2.5 rounded border text-sm font-bold cursor-pointer"
+              style={{
+                backgroundColor: '#241c17',
+                borderColor: 'rgba(130, 108, 86, 0.45)',
+                color: '#e7decb',
+              }}
+            >
+              إعادة المحاولة
+            </button>
+            <button
+              type="button"
+              onClick={onTitle}
+              className="w-full py-2.5 rounded border text-sm font-bold cursor-pointer"
+              style={{
+                backgroundColor: '#1a1411',
+                borderColor: 'rgba(130, 108, 86, 0.3)',
+                color: '#b8a890',
+              }}
+            >
+              القائمة الرئيسية
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (hud.gameState === 'gameover') {
+    const escaped = hud.outcome === 'escaped';
+    return (
+      <div
+        className="fixed inset-0 z-30 flex items-center justify-center p-4"
+        style={{
+          backgroundColor: escaped
+            ? 'rgba(8, 16, 12, 0.84)'
+            : 'rgba(18, 6, 6, 0.88)',
+        }}
+      >
+        <div
+          className="w-full max-w-md rounded-lg border p-7 text-center shadow-[0_20px_60px_rgba(0,0,0,0.95)]"
+          style={{
+            backgroundColor: '#16110e',
+            borderColor: escaped ? '#4ade80' : '#b91c1c',
+          }}
+        >
+          <h2
+            className="font-display-horror text-4xl font-bold mb-2"
+            style={{ color: escaped ? '#86efac' : '#f87171' }}
+          >
+            {escaped ? 'نجحت في الهروب!' : 'انتهت الأيام الخمسة'}
+          </h2>
+          <p className="text-sm font-semibold text-[#c7baa3] mb-6">
+            {escaped
+              ? 'فتحت جميع أقفال الباب الرئيسي وخرجت من بيت الجدة حياً.'
+              : 'أمسكت بك الجدة للمرة الأخيرة ولم تتمكن من الهروب.'}
+          </p>
+
+          {/* 3 Tabular-Nums Stat Tiles */}
+          <div className="grid grid-cols-3 gap-2.5 mb-6">
+            <div
+              className="p-3 rounded border"
+              style={{
+                backgroundColor: '#1e1713',
+                borderColor: 'rgba(130, 108, 86, 0.35)',
+              }}
+            >
+              <div className="text-[11px] font-bold text-[#a99880]">الأيام</div>
+              <div className="text-xl font-black tabular-nums text-[#f3e9d6]" dir="ltr">
+                {hud.day}/{hud.maxDays}
+              </div>
+            </div>
+            <div
+              className="p-3 rounded border"
+              style={{
+                backgroundColor: '#1e1713',
+                borderColor: 'rgba(130, 108, 86, 0.35)',
+              }}
+            >
+              <div className="text-[11px] font-bold text-[#a99880]">الزمن</div>
+              <div className="text-xl font-black tabular-nums text-[#d9b87c]">
+                {Math.round(hud.elapsedSeconds)}ث
+              </div>
+            </div>
+            <div
+              className="p-3 rounded border"
+              style={{
+                backgroundColor: '#1e1713',
+                borderColor: 'rgba(130, 108, 86, 0.35)',
+              }}
+            >
+              <div className="text-[11px] font-bold text-[#a99880]">الأقفال</div>
+              <div className="text-xl font-black tabular-nums text-[#f3e9d6]" dir="ltr">
+                {hud.locksUnlockedCount}/4
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <button
+              type="button"
+              data-start="true"
+              onClick={onRestart}
+              className="w-full py-3 rounded border text-base font-extrabold cursor-pointer"
+              style={{
+                backgroundColor: escaped ? '#166534' : '#8a1c1c',
+                borderColor: '#d4a24c',
+                color: '#fdf6ea',
+              }}
+            >
+              العب مرة أخرى
+            </button>
+            <button
+              type="button"
+              onClick={onTitle}
+              className="w-full py-2.5 rounded border text-sm font-bold cursor-pointer"
+              style={{
+                backgroundColor: '#1a1411',
+                borderColor: 'rgba(130, 108, 86, 0.35)',
+                color: '#c7baa3',
+              }}
+            >
+              العودة للقائمة
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+}

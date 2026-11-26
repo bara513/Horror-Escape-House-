@@ -1,0 +1,855 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { HorrorAudioEngine } from './audio';
+import {
+  buildBearTrapMesh,
+  buildInteriorDoorMesh,
+  buildManorFurniture,
+} from './furnitureModels';
+import { STATIC_COLLIDERS, WALL_HEIGHT } from './houseLayout';
+import {
+  buildFrontExitDoorGroup,
+  buildGrannyModel,
+  buildItemModel,
+  type FrontDoorRig,
+  type GrannyRig,
+} from './models';
+import {
+  createSimulation,
+  getHudSnapshot,
+  stepSimulation,
+  type SimInput,
+} from './simulation';
+import { createManorTextures } from './textures';
+import type { Difficulty, GameState, HudSnapshot, SimulationState } from './types';
+
+const BEST_TIME_STORAGE_KEY = 'granny_manor_best_time_v1';
+
+// Pre-allocated scratch math helpers (Zero GC in loop)
+const _dummyMatrix = new THREE.Matrix4();
+const _dummyPos = new THREE.Vector3();
+const _dummyQuat = new THREE.Quaternion();
+const _dummyScale = new THREE.Vector3();
+
+interface ParticleSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  size: number;
+}
+
+const PARTICLE_POOL_SIZE = 72;
+
+export class HorrorSceneManager {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private isSoftwareGl: boolean;
+  private frameId = 0;
+  private disposed = false;
+
+  private sim: SimulationState;
+  private audio = new HorrorAudioEngine();
+  private onHudUpdate: (hud: HudSnapshot) => void;
+  private lastHudPush = 0;
+  private bestTimeSeconds: number | null = null;
+
+  // Input State (Continuous held vs Edge-triggered justPressed)
+  private keysHeld = new Set<string>();
+  private justPressed = new Set<string>();
+  private virtualForward = 0;
+  private virtualRight = 0;
+  private pendingYaw = 0;
+  private pendingPitch = 0;
+  private activeLookPointerId: number | null = null;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  // Scene Rig References
+  private grannyRig: GrannyRig;
+  private frontDoorRig: FrontDoorRig;
+  private doorPivots = new Map<string, THREE.Group>();
+  private itemMeshes = new Map<string, THREE.Group>();
+  private trapMeshes = new Map<string, THREE.Group>();
+  private flashlight: THREE.SpotLight;
+  private flashlightTarget = new THREE.Object3D();
+  private fireLight: THREE.PointLight;
+  private emberMesh: THREE.Mesh;
+
+  // Pooled Particle Ring Buffer
+  private particleMesh: THREE.InstancedMesh;
+  private particles: ParticleSlot[] = [];
+  private particleCursor = 0;
+
+  private startTimeMs = performance.now();
+  private lastTickMs = performance.now();
+  private textures: ReturnType<typeof createManorTextures>;
+
+  // Bound Event Handlers for clean removal
+  private handleResizeBound: () => void;
+  private handleKeyDownBound: (e: KeyboardEvent) => void;
+  private handleKeyUpBound: (e: KeyboardEvent) => void;
+  private handleBlurBound: () => void;
+  private handlePointerMoveBound: (e: PointerEvent) => void;
+  private handlePointerDownBound: (e: PointerEvent) => void;
+  private handlePointerUpBound: (e: PointerEvent) => void;
+
+  constructor(
+    container: HTMLElement,
+    onHudUpdate: (hud: HudSnapshot) => void,
+    autostart: boolean,
+  ) {
+    this.container = container;
+    this.onHudUpdate = onHudUpdate;
+
+    // Load best time
+    try {
+      const saved = localStorage.getItem(BEST_TIME_STORAGE_KEY);
+      if (saved) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed > 0) this.bestTimeSeconds = parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    // 1. Software WebGL Detection (renderer string probe)
+    this.isSoftwareGl = (() => {
+      const probeCanvas = document.createElement('canvas');
+      const gl = probeCanvas.getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    // 2. Renderer Configuration
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
+    );
+    this.renderer.domElement.style.touchAction = 'none';
+    container.appendChild(this.renderer.domElement);
+
+    // 3. Scene, Fog & Camera
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x090b10);
+    this.scene.fog = new THREE.FogExp2(0x090b10, 0.068);
+
+    const aspect =
+      (container.clientWidth || window.innerWidth) /
+      Math.max(1, container.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(72, aspect, 0.1, 55);
+    this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
+
+    // 4. Studio Environment Map (RoomEnvironment + PMREMGenerator)
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // 5. Warm / Cool Lighting Rig + Player Flashlight
+    const hemi = new THREE.HemisphereLight(0x3a4d6e, 0x1e1610, 0.85);
+    this.scene.add(hemi);
+
+    const moonKey = new THREE.DirectionalLight(0x9fb8df, 0.72);
+    moonKey.position.set(8, 16, 10);
+    if (!this.isSoftwareGl) {
+      moonKey.castShadow = true;
+      moonKey.shadow.mapSize.set(1024, 1024);
+      moonKey.shadow.camera.left = -14;
+      moonKey.shadow.camera.right = 14;
+      moonKey.shadow.camera.top = 14;
+      moonKey.shadow.camera.bottom = -14;
+      moonKey.shadow.bias = -0.0005;
+      moonKey.shadow.normalBias = 0.02;
+    }
+    this.scene.add(moonKey);
+
+    // Warm hallway lantern PointLight
+    const hallLantern = new THREE.PointLight(0xffb56b, 1.8, 13, 1.7);
+    hallLantern.position.set(0, 3.05, 0);
+    this.scene.add(hallLantern);
+
+    const foyerLantern = new THREE.PointLight(0xffaa55, 1.5, 11, 1.7);
+    foyerLantern.position.set(0, 3.0, 9.2);
+    this.scene.add(foyerLantern);
+
+    // Player Camera-mounted Flashlight
+    this.flashlight = new THREE.SpotLight(
+      0xfff1d6,
+      4.5,
+      19,
+      Math.PI / 5.2,
+      0.55,
+      1.35,
+    );
+    this.flashlight.position.set(0, 0, 0);
+    this.flashlightTarget.position.set(0, -0.05, -5);
+    this.camera.add(this.flashlight);
+    this.camera.add(this.flashlightTarget);
+    this.flashlight.target = this.flashlightTarget;
+
+    // 6. Procedural Manor Textures & Architecture
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.textures = createManorTextures(maxAniso);
+    this.buildArchitecture();
+
+    // 7. Furniture, Doors, Traps, Granny & Items
+    const furn = buildManorFurniture(this.scene, this.textures.contactShadowMap);
+    this.fireLight = furn.fireLight;
+    this.emberMesh = furn.emberMesh;
+
+    this.sim = createSimulation('normal', autostart ? 'playing' : 'title');
+    if (autostart) {
+      document.body.dataset.state = 'playing';
+    } else {
+      document.body.dataset.state = 'title';
+    }
+
+    this.grannyRig = buildGrannyModel(this.textures.contactShadowMap);
+    this.scene.add(this.grannyRig.root);
+
+    this.frontDoorRig = buildFrontExitDoorGroup();
+    this.scene.add(this.frontDoorRig.root);
+
+    for (const d of this.sim.doors) {
+      if (!d.isFrontExit) {
+        this.doorPivots.set(d.id, buildInteriorDoorMesh(this.scene, d));
+      }
+    }
+
+    this.rebuildWorldDynamicProps();
+
+    // 8. Pooled InstancedMesh Particle Ring Buffer
+    const pGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+    const pMat = new THREE.MeshStandardMaterial({
+      color: 0xffc670,
+      emissive: 0xff7722,
+      emissiveIntensity: 0.7,
+      roughness: 0.5,
+    });
+    this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, PARTICLE_POOL_SIZE);
+    this.particleMesh.frustumCulled = false;
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      this.particles.push({
+        active: false,
+        x: 0,
+        y: -10,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 1,
+        size: 1,
+      });
+      _dummyMatrix.makeScale(0, 0, 0);
+      this.particleMesh.setMatrixAt(i, _dummyMatrix);
+    }
+    this.scene.add(this.particleMesh);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // 9. Listeners
+    this.handleResizeBound = this.onResize.bind(this);
+    this.handleKeyDownBound = this.onKeyDown.bind(this);
+    this.handleKeyUpBound = this.onKeyUp.bind(this);
+    this.handleBlurBound = this.onWindowBlur.bind(this);
+    this.handlePointerMoveBound = this.onPointerMove.bind(this);
+    this.handlePointerDownBound = this.onPointerDown.bind(this);
+    this.handlePointerUpBound = this.onPointerUp.bind(this);
+
+    window.addEventListener('resize', this.handleResizeBound);
+    window.addEventListener('keydown', this.handleKeyDownBound);
+    window.addEventListener('keyup', this.handleKeyUpBound);
+    window.addEventListener('blur', this.handleBlurBound);
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDownBound);
+    window.addEventListener('pointermove', this.handlePointerMoveBound);
+    window.addEventListener('pointerup', this.handlePointerUpBound);
+    window.addEventListener('pointercancel', this.handlePointerUpBound);
+
+    this.pushHud(true);
+    this.tick();
+  }
+
+  private buildArchitecture(): void {
+    // Floor
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures.woodFloorMap,
+      bumpMap: this.textures.woodFloorBump,
+      bumpScale: 0.03,
+      roughness: 0.78,
+      metalness: 0.05,
+    });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(24.4, 24.4), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+
+    // Hallway Carpet Runner (offset +0.02 on Y to prevent Z-fighting)
+    const carpetMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures.carpetMap,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
+    const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 21.5), carpetMat);
+    carpet.rotation.x = -Math.PI / 2;
+    carpet.position.set(0, 0.02, 0.2);
+    carpet.receiveShadow = true;
+    this.scene.add(carpet);
+
+    // Ceiling
+    const ceilMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures.ceilingMap,
+      roughness: 0.95,
+      metalness: 0.02,
+    });
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(24.4, 24.4), ceilMat);
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = WALL_HEIGHT;
+    this.scene.add(ceiling);
+
+    // Walls from STATIC_COLLIDERS where materialType === 'wall'
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures.wallpaperMap,
+      bumpMap: this.textures.wallpaperBump,
+      bumpScale: 0.025,
+      roughness: 0.86,
+      metalness: 0.03,
+    });
+
+    for (const c of STATIC_COLLIDERS) {
+      if (c.materialType !== 'wall') continue;
+      const sx = c.maxX - c.minX;
+      const sz = c.maxZ - c.minZ;
+      const cx = (c.minX + c.maxX) * 0.5;
+      const cz = (c.minZ + c.maxZ) * 0.5;
+      const wallMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(sx, c.height, sz),
+        wallMat,
+      );
+      wallMesh.position.set(cx, c.height * 0.5, cz);
+      wallMesh.castShadow = true;
+      wallMesh.receiveShadow = true;
+      this.scene.add(wallMesh);
+    }
+
+    // Moonlit outdoor yard beyond the Front Exit Door (never floating in a void!)
+    const yardMat = new THREE.MeshStandardMaterial({
+      color: 0x151e18,
+      roughness: 0.96,
+      metalness: 0.02,
+    });
+    const yard = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), yardMat);
+    yard.rotation.x = -Math.PI / 2;
+    yard.position.set(0, -0.04, 26);
+    this.scene.add(yard);
+  }
+
+  private rebuildWorldDynamicProps(): void {
+    // Clear old item meshes
+    for (const m of this.itemMeshes.values()) {
+      this.scene.remove(m);
+    }
+    this.itemMeshes.clear();
+
+    for (const item of this.sim.items) {
+      const m = buildItemModel(item.itemId);
+      m.position.set(item.x, item.y, item.z);
+      m.visible = !item.pickedUp;
+      this.scene.add(m);
+      this.itemMeshes.set(item.uid, m);
+    }
+
+    // Clear old traps
+    for (const t of this.trapMeshes.values()) {
+      this.scene.remove(t);
+    }
+    this.trapMeshes.clear();
+
+    for (const tr of this.sim.traps) {
+      const m = buildBearTrapMesh();
+      m.position.set(tr.x, 0, tr.z);
+      this.scene.add(m);
+      this.trapMeshes.set(tr.id, m);
+    }
+  }
+
+  public startNewGame(difficulty?: Difficulty): void {
+    this.audio.unlock();
+    const diff = difficulty || this.sim.difficulty;
+    this.sim = createSimulation(diff, 'playing');
+    this.rebuildWorldDynamicProps();
+    this.keysHeld.clear();
+    this.justPressed.clear();
+    document.body.dataset.state = 'playing';
+    this.pushHud(true);
+  }
+
+  public setDifficulty(difficulty: Difficulty): void {
+    this.sim.difficulty = difficulty;
+    this.pushHud(true);
+  }
+
+  public setGameState(next: GameState): void {
+    if (next === 'paused' || next === 'title' || next === 'gameover') {
+      document.exitPointerLock?.();
+      this.keysHeld.clear();
+      this.justPressed.clear();
+    }
+    this.sim.gameState = next;
+    document.body.dataset.state = next;
+    this.pushHud(true);
+  }
+
+  public togglePause(): void {
+    if (this.sim.gameState === 'playing') {
+      this.setGameState('paused');
+    } else if (this.sim.gameState === 'paused') {
+      this.setGameState('playing');
+    }
+  }
+
+  public toggleMute(): boolean {
+    this.audio.unlock();
+    return this.audio.toggleMute();
+  }
+
+  public isMuted(): boolean {
+    return this.audio.isMuted();
+  }
+
+  public triggerActionFromTouch(code: string): void {
+    this.audio.unlock();
+    this.justPressed.add(code);
+  }
+
+  public setVirtualMove(forward: number, right: number): void {
+    this.virtualForward = Math.max(-1, Math.min(1, forward));
+    this.virtualRight = Math.max(-1, Math.min(1, right));
+  }
+
+  private spawnParticles(x: number, y: number, z: number, count: number, speed = 2.4): void {
+    for (let i = 0; i < count; i++) {
+      const slot = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
+      slot.active = true;
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.4 + Math.random() * 0.8) * speed;
+      slot.vx = Math.cos(ang) * spd;
+      slot.vy = 1.0 + Math.random() * 2.2;
+      slot.vz = Math.sin(ang) * spd;
+      slot.life = 0;
+      slot.maxLife = 0.35 + Math.random() * 0.3;
+      slot.size = 0.6 + Math.random() * 0.7;
+    }
+  }
+
+  private onResize(): void {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    this.audio.unlock();
+    if (!this.keysHeld.has(e.code)) {
+      this.justPressed.add(e.code);
+    }
+    this.keysHeld.add(e.code);
+
+    if (this.sim.gameState === 'playing' && (e.code === 'Escape' || e.code === 'KeyP')) {
+      e.preventDefault();
+      this.setGameState('paused');
+    } else if (this.sim.gameState === 'paused' && (e.code === 'Escape' || e.code === 'KeyP')) {
+      e.preventDefault();
+      this.setGameState('playing');
+    } else if (this.sim.gameState === 'playing' && e.code === 'KeyR') {
+      this.startNewGame(this.sim.difficulty);
+    }
+  }
+
+  private onKeyUp(e: KeyboardEvent): void {
+    this.keysHeld.delete(e.code);
+  }
+
+  private onWindowBlur(): void {
+    this.keysHeld.clear();
+    this.justPressed.clear();
+    this.virtualForward = 0;
+    this.virtualRight = 0;
+    this.activeLookPointerId = null;
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    this.audio.unlock();
+    if (this.sim.gameState !== 'playing') return;
+    if (this.activeLookPointerId === null) {
+      this.activeLookPointerId = e.pointerId;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+    }
+    // Request pointer lock only for mouse input (never on touch)
+    if (e.pointerType === 'mouse') {
+      try {
+        if (document.pointerLockElement !== this.renderer.domElement) {
+          this.renderer.domElement.requestPointerLock?.();
+        }
+      } catch {
+        // fallback drag look already active
+      }
+    }
+  }
+
+  private onPointerMove(e: PointerEvent): void {
+    if (this.sim.gameState !== 'playing') return;
+    const sensitivity = 0.0024;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this.pendingYaw -= e.movementX * sensitivity;
+      this.pendingPitch -= e.movementY * sensitivity;
+    } else if (this.activeLookPointerId === e.pointerId) {
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      const mult = e.pointerType === 'touch' ? 1.8 : 1.4;
+      this.pendingYaw -= dx * sensitivity * mult;
+      this.pendingPitch -= dy * sensitivity * mult;
+    }
+  }
+
+  private onPointerUp(e: PointerEvent): void {
+    if (this.activeLookPointerId === e.pointerId) {
+      this.activeLookPointerId = null;
+    }
+  }
+
+  private readInput(dt: number): SimInput {
+    const keyFwd =
+      (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
+      (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0);
+    const keyRight =
+      (this.keysHeld.has('KeyD') ? 1 : 0) -
+      (this.keysHeld.has('KeyA') ? 1 : 0);
+
+    const fwd = Math.max(-1, Math.min(1, keyFwd + this.virtualForward));
+    const right = Math.max(-1, Math.min(1, keyRight + this.virtualRight));
+
+    // ArrowLeft / ArrowRight also turn smoothly for keyboard-only playability!
+    const keyTurn =
+      (this.keysHeld.has('ArrowLeft') ? 1 : 0) -
+      (this.keysHeld.has('ArrowRight') ? 1 : 0);
+
+    const yawDelta = this.pendingYaw + keyTurn * 2.0 * dt;
+    const pitchDelta = this.pendingPitch;
+    this.pendingYaw = 0;
+    this.pendingPitch = 0;
+
+    const interactPressed = this.justPressed.has('KeyE');
+    const toggleCrouchPressed =
+      this.justPressed.has('KeyC') || this.justPressed.has('ShiftLeft');
+    const dropPressed = this.justPressed.has('KeyG');
+    const toggleFlashlightPressed = this.justPressed.has('KeyF');
+
+    this.justPressed.clear();
+
+    return {
+      moveForward: fwd,
+      moveRight: right,
+      yawDelta,
+      pitchDelta,
+      toggleCrouchPressed,
+      interactPressed,
+      dropPressed,
+      toggleFlashlightPressed,
+    };
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+
+    const nowMs = performance.now();
+    const rawDt = Math.max(0.001, (nowMs - this.lastTickMs) / 1000);
+    this.lastTickMs = nowMs;
+    const dt = Math.min(rawDt, 0.25);
+    const elapsed = (nowMs - this.startTimeMs) / 1000;
+
+    // Flickering fireplace glow
+    this.fireLight.intensity =
+      2.3 + Math.sin(elapsed * 9.5) * 0.35 + Math.sin(elapsed * 21.0) * 0.15;
+    this.emberMesh.scale.y = 0.42 + Math.sin(elapsed * 12) * 0.06;
+
+    if (this.sim.gameState === 'title') {
+      // Live World Camera Tour along Main Hallway
+      const t = elapsed * 0.24;
+      this.camera.position.set(
+        Math.sin(t) * 1.4,
+        1.85 + Math.sin(t * 2) * 0.12,
+        -4.5 + Math.cos(t * 0.7) * 5.2,
+      );
+      this.camera.lookAt(0, 1.35, 11.5);
+      this.flashlight.intensity = 0;
+
+      // Granny patrols slowly in title background
+      this.grannyRig.root.position.set(
+        Math.sin(elapsed * 0.55) * 1.6,
+        0,
+        4.5 + Math.cos(elapsed * 0.4) * 2.5,
+      );
+      this.grannyRig.root.rotation.y = elapsed * 0.55 + Math.PI;
+      this.grannyRig.leftArmPivot.rotation.x = Math.sin(elapsed * 3) * 0.25;
+      this.grannyRig.rightArmPivot.rotation.x = -Math.sin(elapsed * 3) * 0.25;
+    } else {
+      if (this.sim.gameState === 'playing') {
+        const input = this.readInput(dt);
+        // Sub-step physics in <= 0.04s chunks so collisions never tunnel even under CPU rendering
+        const steps = Math.max(1, Math.ceil(dt / 0.04));
+        const subDt = dt / steps;
+        for (let s = 0; s < steps; s++) {
+          const stepInput: SimInput =
+            s === 0
+              ? input
+              : {
+                  ...input,
+                  yawDelta: 0,
+                  pitchDelta: 0,
+                  toggleCrouchPressed: false,
+                  interactPressed: false,
+                  dropPressed: false,
+                  toggleFlashlightPressed: false,
+                };
+          const events = stepSimulation(this.sim, stepInput, subDt);
+
+          for (const ev of events) {
+            this.audio.handleEvent(ev);
+            if (ev.type === 'unlock' && ev.x !== undefined && ev.z !== undefined) {
+              this.spawnParticles(ev.x, 1.4, ev.z - 0.3, 18, 3.2);
+            } else if (ev.type === 'drop' && ev.x !== undefined && ev.z !== undefined) {
+              this.spawnParticles(ev.x, 0.25, ev.z, 8, 1.8);
+            } else if (ev.type === 'trap_snap' && ev.x !== undefined && ev.z !== undefined) {
+              this.spawnParticles(ev.x, 0.15, ev.z, 12, 2.2);
+            }
+          }
+        }
+
+        // Check if escaped or caught on final day -> save best time
+        const postStepState = this.sim.gameState as GameState;
+        if (postStepState === 'gameover') {
+          document.exitPointerLock?.();
+          document.body.dataset.state = 'gameover';
+          if (this.sim.outcome === 'escaped') {
+            if (
+              this.bestTimeSeconds === null ||
+              this.sim.elapsedSeconds < this.bestTimeSeconds
+            ) {
+              this.bestTimeSeconds = Math.round(this.sim.elapsedSeconds);
+              try {
+                localStorage.setItem(
+                  BEST_TIME_STORAGE_KEY,
+                  String(this.bestTimeSeconds),
+                );
+              } catch {
+                // ignore
+              }
+            }
+          }
+          this.pushHud(true);
+        }
+
+        const grannyDist = Math.hypot(
+          this.sim.player.x - this.sim.granny.x,
+          this.sim.player.z - this.sim.granny.z,
+        );
+        this.audio.updateProximityHeartbeat(
+          grannyDist,
+          elapsed,
+          this.sim.dayTransitionTimer <= 0,
+        );
+      }
+
+      // Sync Camera with Player + Walk Bob + Trauma Shake
+      const p = this.sim.player;
+      const bobY = p.isHidden ? 0 : Math.sin(p.bobPhase * 2) * 0.045;
+      const shake = this.sim.trauma * this.sim.trauma;
+      const shakeX = (Math.random() - 0.5) * shake * 0.16;
+      const shakeY = (Math.random() - 0.5) * shake * 0.16;
+
+      this.camera.position.set(p.x + shakeX, p.y + bobY + shakeY, p.z);
+      this.camera.rotation.y = p.yaw + (Math.random() - 0.5) * shake * 0.08;
+      this.camera.rotation.x = p.pitch + (Math.random() - 0.5) * shake * 0.08;
+      this.flashlight.intensity = p.flashlightOn ? 4.8 : 0;
+
+      // Sync Granny Visual Rig
+      const g = this.sim.granny;
+      this.grannyRig.root.position.set(g.x, 0, g.z);
+      this.grannyRig.root.rotation.y = g.yaw + Math.PI;
+      const swing = Math.sin(g.walkPhase) * 0.38;
+      this.grannyRig.leftArmPivot.rotation.x = swing;
+      if (g.state === 'attack_windup') {
+        this.grannyRig.rightArmPivot.rotation.x = -1.65;
+        this.grannyRig.headPivot.rotation.x = -0.25;
+      } else {
+        this.grannyRig.rightArmPivot.rotation.x = -swing * 0.7 - 0.25;
+        this.grannyRig.headPivot.rotation.x = Math.sin(elapsed * 2.2) * 0.08;
+      }
+      this.grannyRig.torsoPivot.rotation.z = Math.sin(g.walkPhase * 0.5) * 0.05;
+
+      // Sync Doors & Front Exit Locks
+      for (const d of this.sim.doors) {
+        if (d.isFrontExit) {
+          this.frontDoorRig.plankLock.visible = this.sim.locks.plank;
+          this.frontDoorRig.wireLock.visible = this.sim.locks.wire;
+          this.frontDoorRig.padlockLock.visible = this.sim.locks.padlock;
+          this.frontDoorRig.masterLock.visible = this.sim.locks.master;
+          this.frontDoorRig.leftLeaf.rotation.y = -d.openProgress * 1.4;
+          this.frontDoorRig.rightLeaf.rotation.y = d.openProgress * 1.4;
+        } else {
+          const pivot = this.doorPivots.get(d.id);
+          if (pivot) {
+            pivot.rotation.y = d.openProgress * (Math.PI * 0.48) * d.hingeSign;
+          }
+        }
+      }
+
+      // Sync World Items
+      for (const it of this.sim.items) {
+        const m = this.itemMeshes.get(it.uid);
+        if (m) {
+          m.visible = !it.pickedUp;
+          m.position.set(it.x, it.y + Math.sin(elapsed * 2.2) * 0.015, it.z);
+          m.rotation.y = elapsed * 0.7;
+        }
+      }
+
+      // Sync Bear Traps
+      for (const tr of this.sim.traps) {
+        const m = this.trapMeshes.get(tr.id);
+        if (m) {
+          m.scale.setScalar(tr.triggered ? 0.85 : 1.0);
+        }
+      }
+
+      this.pushHud(false);
+    }
+
+    // Update Pooled Particles (Zero GC)
+    let particlesDirty = false;
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      const slot = this.particles[i];
+      if (!slot.active) continue;
+      particlesDirty = true;
+      slot.life += dt;
+      if (slot.life >= slot.maxLife) {
+        slot.active = false;
+        _dummyMatrix.makeScale(0, 0, 0);
+        this.particleMesh.setMatrixAt(i, _dummyMatrix);
+      } else {
+        slot.vy -= 7.5 * dt;
+        slot.x += slot.vx * dt;
+        slot.y = Math.max(0.03, slot.y + slot.vy * dt);
+        slot.z += slot.vz * dt;
+        const s = slot.size * (1 - slot.life / slot.maxLife);
+        _dummyPos.set(slot.x, slot.y, slot.z);
+        _dummyQuat.setFromAxisAngle(
+          _dummyPos.set(0, 1, 0),
+          slot.life * 6,
+        );
+        _dummyPos.set(slot.x, slot.y, slot.z);
+        _dummyScale.set(s, s, s);
+        _dummyMatrix.compose(_dummyPos, _dummyQuat, _dummyScale);
+        this.particleMesh.setMatrixAt(i, _dummyMatrix);
+      }
+    }
+    if (particlesDirty) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private pushHud(force: boolean): void {
+    const now = performance.now();
+    if (!force && now - this.lastHudPush < 100) return;
+    this.lastHudPush = now;
+    this.onHudUpdate(getHudSnapshot(this.sim, this.bestTimeSeconds));
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    window.removeEventListener('resize', this.handleResizeBound);
+    window.removeEventListener('keydown', this.handleKeyDownBound);
+    window.removeEventListener('keyup', this.handleKeyUpBound);
+    window.removeEventListener('blur', this.handleBlurBound);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDownBound);
+    window.removeEventListener('pointermove', this.handlePointerMoveBound);
+    window.removeEventListener('pointerup', this.handlePointerUpBound);
+    window.removeEventListener('pointercancel', this.handlePointerUpBound);
+    this.textures.dispose();
+    this.audio.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
