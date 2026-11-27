@@ -161,6 +161,29 @@ export function ItemSvgIcon({
           <polygon points="21,12 18,10.3 18,13.7" fill="#4ade80" />
         </svg>
       );
+    case 'steam_valve':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="7" fill="none" stroke="#dc2626" strokeWidth="3" />
+          <circle cx="12" cy="12" r="2.2" fill="#d9a441" stroke="#1c1406" strokeWidth="1" />
+          <path d="M12 5V19M5.9 8.5L18.1 15.5M18.1 8.5L5.9 15.5" stroke="#ef4444" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'chemical_acid':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <path
+            d="M10 4H14V7.5L18.5 16.5C19 17.6 18.2 19 17 19H7C5.8 19 5 17.6 5.5 16.5L10 7.5V4Z"
+            fill="#16a34a"
+            stroke="#052e16"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+          />
+          <path d="M9 4H15" stroke="#9c6638" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="10.5" cy="14" r="1.1" fill="#bbf7d0" />
+          <circle cx="14" cy="15.5" r="0.9" fill="#bbf7d0" />
+        </svg>
+      );
     case 'decoy_vase':
       return (
         <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">

@@ -26,7 +26,7 @@ export function TitleScreen({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onStart]);
 
-  const difficulties: Difficulty[] = ['easy', 'normal', 'hard'];
+  const difficulties: Difficulty[] = ['easy', 'normal', 'hard', 'nightmare'];
 
   return (
     <div
@@ -112,7 +112,7 @@ export function TitleScreen({
                 fontWeight="700"
                 fontSize="14.5"
               >
-                طابقان · مهام سرية · خمسة أيام للهروب
+                ٣ طوابق · مهام سرية · خمسة أيام للهروب
               </text>
             </svg>
           </div>
@@ -123,26 +123,34 @@ export function TitleScreen({
               <div className="text-[11px] sm:text-xs font-bold text-[#bfb29b] mb-1.5">
                 مستوى الصعوبة
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-1.5 sm:gap-2">
                 {difficulties.map((d) => {
                   const active = difficulty === d;
+                  const isNightmare = d === 'nightmare';
                   return (
                     <button
                       key={d}
                       type="button"
+                      data-testid={`diff-${d}`}
                       onClick={(e) => {
                         e.currentTarget.blur();
                         onSelectDifficulty(d);
                       }}
-                      className="px-3.5 sm:px-4 py-1.5 sm:py-2 rounded border text-xs sm:text-sm font-bold transition-colors duration-150 cursor-pointer"
+                      className="px-3 sm:px-4 py-1.5 sm:py-2 rounded border text-xs sm:text-sm font-bold transition-colors duration-150 cursor-pointer"
                       style={{
                         backgroundColor: active
-                          ? 'rgba(138, 28, 28, 0.92)'
+                          ? isNightmare
+                            ? 'rgba(102, 16, 48, 0.96)'
+                            : 'rgba(138, 28, 28, 0.92)'
                           : 'rgba(20, 16, 14, 0.85)',
                         borderColor: active
-                          ? '#d97757'
-                          : 'rgba(130, 108, 86, 0.35)',
-                        color: active ? '#fff5eb' : '#cfc3ae',
+                          ? isNightmare
+                            ? '#f43f5e'
+                            : '#d97757'
+                          : isNightmare
+                            ? 'rgba(190, 18, 60, 0.45)'
+                            : 'rgba(130, 108, 86, 0.35)',
+                        color: active ? '#fff5eb' : isNightmare ? '#fda4af' : '#cfc3ae',
                       }}
                     >
                       {DIFFICULTY_CONFIGS[d].labelAr}
@@ -174,7 +182,7 @@ export function TitleScreen({
 
         {/* Bottom Safe Margin: Single flat borderless control-hint line */}
         <div className="text-center text-[11px] sm:text-xs md:text-sm font-semibold text-[#c7baa3] shrink-0">
-          اسحب الشاشة للنظر · عصا التحكم أو الأسهم للحركة · اصعد السلم للطابق الثاني وأنجز المهام
+          اسحب الشاشة للنظر · استكشف القبو السفلي والطابقين · وأنجز المهام السرية للهروب
         </div>
       </div>
     </div>

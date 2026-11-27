@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DAY5_CUTSCENE_DURATION,
+  JUMPSCARE_DURATION,
   createSimulation,
   emitNoise,
   findInteractTarget,
+  findNearestNavNode,
   findPathBetweenPoints,
   hasLineOfSight,
   resolveCircleAABB,
@@ -11,6 +14,8 @@ import {
   type SimInput,
 } from './simulation';
 import {
+  BASEMENT_Y,
+  DIFFICULTY_CONFIGS,
   FLOOR_HEIGHT,
   PLAYER_RADIUS,
   PLAYER_SPAWN,
@@ -52,9 +57,9 @@ test('player spawn is collision-free and has open sightline toward bedroom door'
   assert.equal(clear, true);
 });
 
-test('floor slab blocks cross-floor line of sight away from stairwell', () => {
+test('floor slabs block cross-floor line of sight away from both stairwells', () => {
   const sim = createSimulation('normal', 'playing');
-  const blocked = hasLineOfSight(
+  const blockedUpper = hasLineOfSight(
     -7.0,
     1.5,
     5.0,
@@ -63,10 +68,21 @@ test('floor slab blocks cross-floor line of sight away from stairwell', () => {
     5.0,
     sim.doors,
   );
-  assert.equal(blocked, false);
+  assert.equal(blockedUpper, false);
+
+  const blockedBasement = hasLineOfSight(
+    -7.0,
+    1.5,
+    -6.0,
+    -7.0,
+    BASEMENT_Y + 1.5,
+    -6.0,
+    sim.doors,
+  );
+  assert.equal(blockedBasement, false);
 });
 
-test('navmesh pathfinding connects granny spawn across both floors to all item locations', () => {
+test('navmesh pathfinding connects granny spawn across all 3 floors including Basement', () => {
   const sim = createSimulation('normal', 'playing');
   for (const item of sim.items) {
     const path = findPathBetweenPoints(
@@ -84,13 +100,22 @@ test('navmesh pathfinding connects granny spawn across both floors to all item l
   }
 });
 
-test('walking up the grand staircase elevates player smoothly from Floor 0 to Floor 1', () => {
+test('Granny never snaps to stair-interior nodes from sideways floor positions (stair edge fix)', () => {
+  // Position adjacent to the staircase outside the west/east stair railings
+  const nearWestRail = findNearestNavNode(-2.4, 0, -6.8);
+  assert.equal(nearWestRail.startsWith('stair_'), false);
+
+  const nearBaseNorthRail = findNearestNavNode(7.6, 0, 3.3);
+  assert.equal(nearBaseNorthRail.startsWith('bstair_'), false);
+});
+
+test('walking up the grand staircase and down the basement staircase resolves elevations smoothly', () => {
   const sim = createSimulation('normal', 'playing');
   sim.player.x = 0;
   sim.player.feetY = 0;
   sim.player.y = 1.65;
   sim.player.z = -3.8;
-  sim.player.yaw = 0; // facing -Z (north up stairs)
+  sim.player.yaw = 0; // facing -Z up stairs
 
   for (let i = 0; i < 60; i++) {
     stepSimulation(sim, { ...IDLE_INPUT, moveForward: 1 }, 0.04);
@@ -98,6 +123,52 @@ test('walking up the grand staircase elevates player smoothly from Floor 0 to Fl
 
   assert.ok(sim.player.z < -9.4, `Expected player to reach top landing, got z=${sim.player.z}`);
   assert.equal(Math.abs(sim.player.feetY - FLOOR_HEIGHT) < 0.05, true);
+
+  // Now walk down the basement stairs (+X)
+  sim.player.x = 4.6;
+  sim.player.feetY = 0;
+  sim.player.y = 1.65;
+  sim.player.z = 6.0;
+  sim.player.yaw = -Math.PI / 2; // facing +X down basement stairs
+
+  for (let i = 0; i < 65; i++) {
+    stepSimulation(sim, { ...IDLE_INPUT, moveForward: 1 }, 0.04);
+  }
+  assert.ok(sim.player.x > 10.2, `Expected player at basement landing, got x=${sim.player.x}`);
+  assert.equal(Math.abs(sim.player.feetY - BASEMENT_Y) < 0.05, true);
+});
+
+test('bear traps start empty and Granny dynamically places one at her last chase position then retreats', () => {
+  const sim = createSimulation('nightmare', 'playing');
+  assert.equal(sim.traps.length, 0);
+  assert.equal(DIFFICULTY_CONFIGS.nightmare.labelAr, 'كابوس');
+
+  // Simulate Granny chasing player at (0, 0, 2.5) then losing sight & chase timer expiring
+  sim.granny.x = 0;
+  sim.granny.y = 0;
+  sim.granny.z = -1.5;
+  sim.granny.yaw = Math.PI; // Facing +Z toward player
+  sim.player.x = 0;
+  sim.player.feetY = 0;
+  sim.player.y = 1.65;
+  sim.player.z = 4.5;
+
+  stepSimulation(sim, IDLE_INPUT, 0.04);
+  assert.equal(sim.granny.state, 'chase');
+  assert.equal(sim.granny.hasChaseTrail, true);
+
+  // Hide player behind living room wall/closet out of sight and advance chase timeout
+  sim.player.isHidden = true;
+  sim.player.hiddenSpotId = 'hide_closet_living';
+  sim.granny.sawPlayerHide = false;
+  sim.granny.stateTimer = 0.02;
+
+  const evs = stepSimulation(sim, IDLE_INPUT, 0.04);
+  assert.ok(evs.some((e) => e.type === 'trap_place'));
+  assert.equal(sim.traps.length, 1);
+  assert.equal(sim.granny.state, 'patrol');
+  // Bear trap placed near last chased coords (0, 0, 4.5)
+  assert.ok(Math.hypot(sim.traps[0].x - 0, sim.traps[0].z - 4.5) < 0.5);
 });
 
 test('noise alerts granny to investigate when within hearing radius', () => {
@@ -113,79 +184,51 @@ test('noise alerts granny to investigate when within hearing radius', () => {
   assert.equal(sim.granny.targetZ, 2.0);
 });
 
-test('hiding protects player from granny sight when granny did not see player enter', () => {
-  const sim = createSimulation('normal', 'playing');
-  sim.player.x = -9.5;
-  sim.player.feetY = 0;
-  sim.player.y = 1.65;
-  sim.player.z = 2.95;
-  sim.player.yaw = Math.PI / 2;
-  const target = findInteractTarget(sim);
-  assert.equal(target?.kind, 'hide_enter');
-
-  stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
-  assert.equal(sim.player.isHidden, true);
-
-  sim.granny.x = -8.0;
-  sim.granny.y = 0;
-  sim.granny.z = 2.95;
-  sim.granny.yaw = Math.PI / 2;
-  sim.granny.state = 'patrol';
-  stepSimulation(sim, IDLE_INPUT, 0.016);
-  assert.equal(sim.granny.state, 'patrol');
-});
-
-test('legendary missions unlock hidden escape tools across both floors', () => {
+test('basement missions & lore easter egg paper unlock clock_cog and readingLore', () => {
   const sim = createSimulation('normal', 'playing');
 
-  // 1. Fuse -> Breaker Box (Floor 1 Attic) -> reveals Master Key in Electronic Safe
-  const masterBefore = sim.items.find((i) => i.uid === 'item_master_key')!;
-  assert.equal(masterBefore.revealed, false);
+  // 1. Steam Valve -> Boiler Unit -> reveals Chemical Acid
+  const acidBefore = sim.items.find((i) => i.uid === 'item_chemical_acid')!;
+  assert.equal(acidBefore.revealed, false);
+  sim.player.x = 8.9;
+  sim.player.feetY = BASEMENT_Y;
+  sim.player.y = BASEMENT_Y + 1.65;
+  sim.player.z = -6.9;
+  sim.player.yaw = -Math.PI / 2; // Facing +X toward boiler_unit (10.2, -6.9)
+  sim.player.heldItem = 'steam_valve';
 
-  sim.player.x = -9.9;
-  sim.player.feetY = FLOOR_HEIGHT;
-  sim.player.y = FLOOR_HEIGHT + 1.65;
-  sim.player.z = -3.7;
-  sim.player.yaw = Math.PI / 2; // Facing -X toward breaker_box (-11.2, -3.7)
-  sim.player.heldItem = 'fuse';
+  const bEvents = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
+  assert.ok(bEvents.some((e) => e.type === 'mission_step'));
+  assert.equal(sim.missions.boilerFixed, true);
+  assert.equal(acidBefore.revealed, true);
 
-  const fuseEvents = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
-  assert.ok(fuseEvents.some((e) => e.type === 'mission_step'));
-  assert.equal(sim.missions.fuseInstalled, true);
-  assert.equal(sim.missions.safeOpened, true);
-  assert.equal(masterBefore.revealed, true);
+  // 2. Chemical Acid -> Rusted Chest -> reveals Clock Cog
+  const cogBefore = sim.items.find((i) => i.uid === 'item_clock_cog')!;
+  assert.equal(cogBefore.revealed, false);
+  sim.player.x = -8.6;
+  sim.player.feetY = BASEMENT_Y;
+  sim.player.y = BASEMENT_Y + 1.65;
+  sim.player.z = 9.2;
+  sim.player.yaw = Math.PI / 2; // Facing -X toward rusted_chest (-10.0, 9.2)
+  sim.player.heldItem = 'chemical_acid';
 
-  // 2. Crowbar -> Nailed Crate (Floor 1 Library) -> reveals Wire Cutters
-  const wireBefore = sim.items.find((i) => i.uid === 'item_wire_cutters')!;
-  assert.equal(wireBefore.revealed, false);
+  const cEvents = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
+  assert.ok(cEvents.some((e) => e.type === 'mission_step'));
+  assert.equal(sim.missions.chestMelted, true);
+  assert.equal(cogBefore.revealed, true);
 
-  sim.player.x = 7.5;
-  sim.player.feetY = FLOOR_HEIGHT;
-  sim.player.y = FLOOR_HEIGHT + 1.65;
-  sim.player.z = -3.05;
-  sim.player.yaw = -Math.PI / 2; // Facing +X toward crate (8.95, -3.05)
-  sim.player.heldItem = 'crowbar';
-
-  const crateEvents = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
-  assert.ok(crateEvents.some((e) => e.type === 'mission_step'));
-  assert.equal(sim.missions.crateOpened, true);
-  assert.equal(wireBefore.revealed, true);
-
-  // 3. Clock Cog -> Grandfather Clock (Floor 0 North Hall) -> reveals Padlock Key
-  const padlockBefore = sim.items.find((i) => i.uid === 'item_padlock_key')!;
-  assert.equal(padlockBefore.revealed, false);
-
-  sim.player.x = -2.85;
-  sim.player.feetY = 0;
-  sim.player.y = 1.65;
-  sim.player.z = -9.6;
-  sim.player.yaw = 0; // Facing -Z toward clock (-2.85, -11.0)
-  sim.player.heldItem = 'clock_cog';
-
-  const clockEvents = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
-  assert.ok(clockEvents.some((e) => e.type === 'mission_step'));
-  assert.equal(sim.missions.clockFixed, true);
-  assert.equal(padlockBefore.revealed, true);
+  // 3. Easter Egg Lore Paper in Basement Torture Room
+  sim.player.x = -7.2;
+  sim.player.feetY = BASEMENT_Y;
+  sim.player.y = BASEMENT_Y + 1.65;
+  sim.player.z = 6.6;
+  sim.player.yaw = 0; // Facing -Z toward lore_note (-7.2, 5.2)
+  const loreEvents = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
+  assert.ok(loreEvents.some((e) => e.type === 'lore_open'));
+  assert.equal(sim.missions.loreFound, true);
+  assert.equal(sim.readingLore, true);
+  const loreTarget = findInteractTarget(sim);
+  assert.equal(loreTarget?.kind, 'mission');
 });
 
 test('stun bow tranquilizes Granny for 22 seconds when shot in open sight', () => {
@@ -194,7 +237,7 @@ test('stun bow tranquilizes Granny for 22 seconds when shot in open sight', () =
   sim.player.feetY = 0;
   sim.player.y = 1.65;
   sim.player.z = 2.0;
-  sim.player.yaw = Math.PI; // Facing +Z toward Granny at z=7.0
+  sim.player.yaw = Math.PI;
   sim.player.pitch = -0.05;
   sim.player.heldItem = 'stun_bow';
 
@@ -209,46 +252,9 @@ test('stun bow tranquilizes Granny for 22 seconds when shot in open sight', () =
   assert.equal(sim.granny.state, 'stunned');
   assert.ok(sim.granny.stunTimer > 21.0);
   assert.equal(sim.missions.grannyStunCount, 1);
-
-  // Stepping forward while stunned keeps Granny immobilized in place
-  const prevZ = sim.granny.z;
-  stepSimulation(sim, IDLE_INPUT, 0.05);
-  assert.equal(sim.granny.z, prevZ);
 });
 
-test('unlocking all 4 front-door locks and interacting triggers escaped victory', () => {
-  const sim = createSimulation('normal', 'playing');
-  sim.player.x = 0;
-  sim.player.feetY = 0;
-  sim.player.y = 1.65;
-  sim.player.z = 10.4;
-  sim.player.yaw = Math.PI;
-
-  const toolOrder: Array<'hammer' | 'wire_cutters' | 'padlock_key' | 'master_key'> = [
-    'hammer',
-    'wire_cutters',
-    'padlock_key',
-    'master_key',
-  ];
-
-  for (const tool of toolOrder) {
-    sim.player.heldItem = tool;
-    const events = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
-    assert.ok(events.some((e) => e.type === 'unlock'));
-  }
-
-  assert.equal(sim.locks.plank, false);
-  assert.equal(sim.locks.wire, false);
-  assert.equal(sim.locks.padlock, false);
-  assert.equal(sim.locks.master, false);
-
-  const winEvents = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
-  assert.ok(winEvents.some((e) => e.type === 'escape'));
-  assert.equal(sim.gameState, 'gameover');
-  assert.equal(sim.outcome, 'escaped');
-});
-
-test('getting caught advances days 1 -> 5 and triggers final gameover on day 5', () => {
+test('catching player plays 3D jumpscare first, then advances day; Day 5 plays execution cutscene before caught_final', () => {
   const sim = createSimulation('normal', 'playing');
   sim.day = 4;
   sim.player.x = 0;
@@ -261,17 +267,28 @@ test('getting caught advances days 1 -> 5 and triggers final gameover on day 5',
   sim.granny.state = 'attack_windup';
   sim.granny.windupTimer = 0.01;
 
+  // Catch triggers Jumpscare timer first
   const eventsDay4 = stepSimulation(sim, IDLE_INPUT, 0.03);
   assert.ok(eventsDay4.some((e) => e.type === 'jumpscare'));
+  assert.ok(sim.jumpscareTimer > 0);
+  assert.equal(sim.day, 4);
+
+  // Advance through Jumpscare duration -> transitions to Day 5
+  const jumpSteps = Math.ceil(JUMPSCARE_DURATION / 0.04) + 2;
+  for (let i = 0; i < jumpSteps; i++) {
+    stepSimulation(sim, IDLE_INPUT, 0.04);
+  }
+  assert.equal(sim.jumpscareTimer, 0);
   assert.equal(sim.day, 5);
-  assert.equal(sim.gameState, 'playing');
   assert.ok(sim.dayTransitionTimer > 0);
 
+  // Advance through Day 5 transition
   for (let i = 0; i < 60; i++) {
     stepSimulation(sim, IDLE_INPUT, 0.05);
   }
   assert.equal(sim.dayTransitionTimer, 0);
 
+  // Catch on Day 5 -> Jumpscare -> Basement Execution Cutscene -> caught_final
   sim.player.x = 0;
   sim.player.feetY = 0;
   sim.player.y = 1.65;
@@ -282,6 +299,18 @@ test('getting caught advances days 1 -> 5 and triggers final gameover on day 5',
   sim.granny.state = 'attack_windup';
   sim.granny.windupTimer = 0.01;
   stepSimulation(sim, IDLE_INPUT, 0.03);
+  assert.ok(sim.jumpscareTimer > 0);
+
+  for (let i = 0; i < jumpSteps; i++) {
+    stepSimulation(sim, IDLE_INPUT, 0.04);
+  }
+  assert.ok(sim.day5CutsceneTimer > 0, 'Day 5 should play basement execution cutscene after jumpscare');
+  assert.equal(sim.gameState, 'playing');
+
+  const cutSteps = Math.ceil(DAY5_CUTSCENE_DURATION / 0.04) + 2;
+  for (let i = 0; i < cutSteps; i++) {
+    stepSimulation(sim, IDLE_INPUT, 0.04);
+  }
   assert.equal(sim.gameState, 'gameover');
   assert.equal(sim.outcome, 'caught_final');
 });

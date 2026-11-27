@@ -34,7 +34,7 @@ export function StatusModals({
           <p className="text-xs font-semibold text-[#a99880] mb-5">
             اليوم {hud.day} من {hud.maxDays} · الأقفال{' '}
             <span dir="ltr">{hud.locksUnlockedCount}/4</span> · المهام{' '}
-            <span dir="ltr">{completedMissions}/5</span>
+            <span dir="ltr">{completedMissions}/{hud.missionChecklist.length || 7}</span>
           </p>
 
           <div className="flex flex-col gap-2.5">
@@ -157,7 +157,7 @@ export function StatusModals({
             >
               <div className="text-[11px] font-bold text-[#a99880]">المهام</div>
               <div className="text-lg font-black tabular-nums text-[#86efac]" dir="ltr">
-                {completedMissions}/5
+                {completedMissions}/{hud.missionChecklist.length || 7}
               </div>
             </div>
           </div>

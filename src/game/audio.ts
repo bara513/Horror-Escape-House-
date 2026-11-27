@@ -100,6 +100,9 @@ export class HorrorAudioEngine {
       case 'trap_snap':
         this.playTrapSnap();
         break;
+      case 'trap_place':
+        this.playClick(260, 0.14);
+        break;
       case 'granny_alert':
         this.playGrannyAlert();
         break;
@@ -111,6 +114,9 @@ export class HorrorAudioEngine {
         break;
       case 'mission_step':
         this.playMissionStep();
+        break;
+      case 'lore_open':
+        this.playLoreOpen();
         break;
       case 'jumpscare':
         this.playJumpscare();
@@ -385,6 +391,24 @@ export class HorrorAudioEngine {
       g.connect(this.ctx.destination);
       osc.start(t + i * 0.075);
       osc.stop(t + i * 0.075 + 0.34);
+    });
+  }
+
+  private playLoreOpen(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [293.66, 349.23, 440, 277.18].forEach((freq, i) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t + i * 0.12);
+      g.gain.setValueAtTime(0.09, t + i * 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.12 + 0.55);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t + i * 0.12);
+      osc.stop(t + i * 0.12 + 0.57);
     });
   }
 

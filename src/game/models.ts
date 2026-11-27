@@ -150,6 +150,14 @@ export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
   rightEye.position.set(0.055, 0.17, 0.14);
   headPivot.add(rightEye);
 
+  // Dark gaping mouth for 3D jumpscare close-ups
+  const mouth = new THREE.Mesh(
+    new THREE.BoxGeometry(0.09, 0.048, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0x120505, roughness: 0.9 }),
+  );
+  mouth.position.set(0, 0.055, 0.145);
+  headPivot.add(mouth);
+
   // Hair cap + rear bun
   const hairCap = new THREE.Mesh(
     new THREE.SphereGeometry(0.172, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
@@ -446,6 +454,47 @@ export function buildItemModel(itemId: ItemId): THREE.Group {
     dartTip.rotation.z = -Math.PI / 2;
     dartTip.position.set(0.29, 0.08, 0);
     g.add(dartTip);
+  } else if (itemId === 'steam_valve') {
+    const wheel = new THREE.Mesh(
+      new THREE.TorusGeometry(0.14, 0.025, 8, 16),
+      redGripMat,
+    );
+    wheel.rotation.x = Math.PI / 2;
+    wheel.position.y = 0.06;
+    g.add(wheel);
+
+    for (let s = 0; s < 3; s++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.024), redGripMat);
+      spoke.position.y = 0.06;
+      spoke.rotation.y = (s * Math.PI) / 3;
+      g.add(spoke);
+    }
+
+    const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.07, 6), brassMat);
+    nut.position.y = 0.05;
+    g.add(nut);
+  } else if (itemId === 'chemical_acid') {
+    const bottlePts = [
+      new THREE.Vector2(0.08, 0),
+      new THREE.Vector2(0.11, 0.14),
+      new THREE.Vector2(0.045, 0.25),
+      new THREE.Vector2(0.045, 0.34),
+      new THREE.Vector2(0.06, 0.36),
+    ];
+    const flaskGeo = new THREE.LatheGeometry(bottlePts, 12);
+    const acidMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x15803d,
+      emissiveIntensity: 1.4,
+      roughness: 0.18,
+      metalness: 0.15,
+    });
+    const flask = new THREE.Mesh(flaskGeo, acidMat);
+    g.add(flask);
+
+    const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.05, 8), woodMat);
+    cork.position.y = 0.37;
+    g.add(cork);
   } else {
     // Decoy Vase via LatheGeometry
     const pts = [

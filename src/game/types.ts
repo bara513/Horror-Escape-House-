@@ -1,6 +1,6 @@
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type Difficulty = 'easy' | 'normal' | 'hard';
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'nightmare';
 
 export type ItemId =
   | 'hammer'
@@ -11,7 +11,9 @@ export type ItemId =
   | 'fuse'
   | 'crowbar'
   | 'clock_cog'
-  | 'stun_bow';
+  | 'stun_bow'
+  | 'steam_valve'
+  | 'chemical_acid';
 
 export type LockId = 'plank' | 'wire' | 'padlock' | 'master';
 
@@ -19,7 +21,10 @@ export type MissionTargetId =
   | 'breaker_box'
   | 'electronic_safe'
   | 'nailed_crate'
-  | 'grandfather_clock';
+  | 'grandfather_clock'
+  | 'boiler_unit'
+  | 'rusted_chest'
+  | 'lore_note';
 
 export type GrannyBehaviorState =
   | 'patrol'
@@ -54,7 +59,7 @@ export interface AABB {
 export interface DoorDef {
   id: string;
   labelAr: string;
-  floor: 0 | 1;
+  floor: -1 | 0 | 1;
   x: number;
   y: number;
   z: number;
@@ -70,7 +75,7 @@ export interface HidingSpotDef {
   id: string;
   type: 'closet' | 'bed';
   labelAr: string;
-  floor: 0 | 1;
+  floor: -1 | 0 | 1;
   x: number;
   y: number;
   z: number;
@@ -89,13 +94,13 @@ export interface WorldItem {
   y: number;
   z: number;
   pickedUp: boolean;
-  revealed: boolean; // false when hidden inside safe/crate/clock until unlocked
+  revealed: boolean;
 }
 
 export interface MissionInteractableDef {
   id: MissionTargetId;
   nameAr: string;
-  floor: 0 | 1;
+  floor: -1 | 0 | 1;
   x: number;
   y: number;
   z: number;
@@ -106,12 +111,15 @@ export interface MissionProgress {
   safeOpened: boolean;
   crateOpened: boolean;
   clockFixed: boolean;
+  boilerFixed: boolean;
+  chestMelted: boolean;
+  loreFound: boolean;
   grannyStunCount: number;
 }
 
 export interface BearTrap {
   id: string;
-  floor: 0 | 1;
+  floor: -1 | 0 | 1;
   x: number;
   y: number;
   z: number;
@@ -173,6 +181,12 @@ export interface GrannyState {
   targetX: number;
   targetY: number;
   targetZ: number;
+  lastChaseX: number;
+  lastChaseY: number;
+  lastChaseZ: number;
+  hasChaseTrail: boolean;
+  trapCooldown: number;
+  stuckTimer: number;
   patrolIndex: number;
   pathQueue: Vec3[];
   stateTimer: number;
@@ -190,8 +204,11 @@ export interface SimulationState {
   maxDays: number;
   elapsedSeconds: number;
   outcome: 'none' | 'escaped' | 'caught_final';
+  jumpscareTimer: number;
+  day5CutsceneTimer: number;
   dayTransitionTimer: number;
   dayTransitionMessage: string;
+  readingLore: boolean;
   player: PlayerState;
   granny: GrannyState;
   locks: LockStatus;
@@ -219,9 +236,13 @@ export interface HudSnapshot {
   maxDays: number;
   elapsedSeconds: number;
   outcome: 'none' | 'escaped' | 'caught_final';
+  jumpscareActive: boolean;
+  day5CutsceneActive: boolean;
+  day5CutsceneProgress: number; // 0..1
   dayTransitionActive: boolean;
   dayTransitionMessage: string;
-  playerFloor: 1 | 2;
+  readingLore: boolean;
+  playerFloor: -1 | 1 | 2;
   heldItem: ItemId | null;
   bowReady: boolean;
   bowCooldown: number;
@@ -254,10 +275,12 @@ export interface SimEvent {
     | 'hide_enter'
     | 'hide_exit'
     | 'trap_snap'
+    | 'trap_place'
     | 'granny_alert'
     | 'granny_stun'
     | 'bow_shot'
     | 'mission_step'
+    | 'lore_open'
     | 'jumpscare'
     | 'escape'
     | 'flashlight';

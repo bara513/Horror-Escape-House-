@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {
+  BASEMENT_STAIR_BOUNDS,
+  BASEMENT_Y,
   FLOOR_HEIGHT,
   STAIR_BOUNDS,
   WALL_HEIGHT,
@@ -14,6 +16,10 @@ export interface MissionPropRigs {
   crateLidPivot: THREE.Group;
   clockPendulumPivot: THREE.Group;
   clockDrawerGroup: THREE.Group;
+  boilerValveRig: THREE.Group;
+  boilerSteamMesh: THREE.Mesh;
+  chestLidPivot: THREE.Group;
+  loreNoteMesh: THREE.Mesh;
 }
 
 export interface ManorBuildResult {
@@ -225,6 +231,117 @@ export function buildManorFurniture(
     }
 
     scene.add(stairGroup);
+  }
+
+  // =========================================================================
+  // GROUND FLOOR (FLOOR 0) SLAB (y = -0.3..0.0) WITH BASEMENT STAIRWELL HOLE
+  // & BASEMENT STONE FLOOR (y = BASEMENT_Y) + STONE STAIRCASE
+  // =========================================================================
+  {
+    const bSlabThick = 0.3;
+    const bSlabCenterY = -bSlabThick * 0.5;
+    const floorMatF0 = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.woodFloorMap,
+      bumpMap: textures.woodFloorBump,
+      bumpScale: 0.03,
+      roughness: 0.78,
+      metalness: 0.05,
+    });
+    const baseCeilMat = new THREE.MeshStandardMaterial({
+      color: 0x201e1c,
+      map: textures.ceilingMap,
+      roughness: 0.96,
+      metalness: 0.04,
+    });
+
+    const bHoleMinX = BASEMENT_STAIR_BOUNDS.startX - 0.05; // 4.95
+    const bHoleMaxX = BASEMENT_STAIR_BOUNDS.endX + 0.15;   // 10.35
+    const bHoleMinZ = BASEMENT_STAIR_BOUNDS.minZ - 0.1;    // 4.95
+    const bHoleMaxZ = BASEMENT_STAIR_BOUNDS.maxZ + 0.1;    // 7.05
+
+    const f0SlabRects: Array<[number, number, number, number]> = [
+      // West main slab [-12.2, bHoleMinX] x [-12.2, 12.2]
+      [-12.2, bHoleMinX, -12.2, 12.2],
+      // East landing strip [bHoleMaxX, 12.2] x [-12.2, 12.2]
+      [bHoleMaxX, 12.2, -12.2, 12.2],
+      // North over Kitchen/Storage [bHoleMinX, bHoleMaxX] x [-12.2, bHoleMinZ]
+      [bHoleMinX, bHoleMaxX, -12.2, bHoleMinZ],
+      // South Fuse Room strip [bHoleMinX, bHoleMaxX] x [bHoleMaxZ, 12.2]
+      [bHoleMinX, bHoleMaxX, bHoleMaxZ, 12.2],
+    ];
+
+    for (const [x0, x1, z0, z1] of f0SlabRects) {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(w, bSlabThick, d),
+        [stoneMat, stoneMat, floorMatF0, baseCeilMat, stoneMat, stoneMat],
+      );
+      box.position.set((x0 + x1) * 0.5, bSlabCenterY, (z0 + z1) * 0.5);
+      box.receiveShadow = true;
+      scene.add(box);
+    }
+
+    // Solid Cold Stone Basement Floor (y = BASEMENT_Y)
+    const basementFloorMat = new THREE.MeshStandardMaterial({
+      color: 0x2a292b,
+      bumpMap: textures.woodFloorBump,
+      bumpScale: 0.02,
+      roughness: 0.92,
+      metalness: 0.1,
+    });
+    const basementFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(24.4, 24.4),
+      basementFloorMat,
+    );
+    basementFloor.rotation.x = -Math.PI / 2;
+    basementFloor.position.y = BASEMENT_Y;
+    basementFloor.receiveShadow = true;
+    scene.add(basementFloor);
+
+    // Basement Stone Staircase (x=5.0, y=0 ---> x=10.2, y=-3.8)
+    const bStairGroup = new THREE.Group();
+    const bSteps = 16;
+    const bStepD = 1.84;
+    const totalX = BASEMENT_STAIR_BOUNDS.endX - BASEMENT_STAIR_BOUNDS.startX; // 5.2
+    const bStepRun = totalX / bSteps;
+    const bStepRise = Math.abs(BASEMENT_Y) / bSteps;
+    const midZ = (BASEMENT_STAIR_BOUNDS.minZ + BASEMENT_STAIR_BOUNDS.maxZ) * 0.5;
+
+    for (let i = 0; i < bSteps; i++) {
+      const yTop = -(i * bStepRise);
+      const xCenter = BASEMENT_STAIR_BOUNDS.startX + (i + 0.5) * bStepRun;
+      const tread = new THREE.Mesh(
+        new THREE.BoxGeometry(bStepRun + 0.04, bStepRise + 0.04, bStepD),
+        i % 2 === 0 ? stoneMat : new THREE.MeshStandardMaterial({ color: 0x302e2c, roughness: 0.92 }),
+      );
+      tread.position.set(xCenter, yTop - bStepRise * 0.5, midZ);
+      tread.receiveShadow = true;
+      bStairGroup.add(tread);
+    }
+
+    // Iron handrails + Floor 0 Basement Stairwell Guard Rail
+    for (const sz of [BASEMENT_STAIR_BOUNDS.minZ - 0.05, BASEMENT_STAIR_BOUNDS.maxZ + 0.05]) {
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(totalX + 0.35, 0.08, 0.08), ironMat);
+      topRail.position.set((BASEMENT_STAIR_BOUNDS.startX + BASEMENT_STAIR_BOUNDS.endX) * 0.5, 1.0, sz);
+      bStairGroup.add(topRail);
+      for (let bx = BASEMENT_STAIR_BOUNDS.startX; bx <= BASEMENT_STAIR_BOUNDS.endX; bx += 0.65) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 6), ironMat);
+        post.position.set(bx, 0.5, sz);
+        bStairGroup.add(post);
+      }
+    }
+    const eastEndRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 2.1), ironMat);
+    eastEndRail.position.set(BASEMENT_STAIR_BOUNDS.endX + 0.15, 1.0, midZ);
+    bStairGroup.add(eastEndRail);
+    for (const bz of [5.3, 6.0, 6.7]) {
+      const ePost = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 6), ironMat);
+      ePost.position.set(BASEMENT_STAIR_BOUNDS.endX + 0.15, 0.5, bz);
+      bStairGroup.add(ePost);
+    }
+
+    scene.add(bStairGroup);
   }
 
   // Helper: Multi-part Bed (supports floor y)
@@ -673,6 +790,159 @@ export function buildManorFurniture(
     scene.add(clock);
   }
 
+  // =========================================================================
+  // BASEMENT FURNITURE & MISSION PROPS (y = BASEMENT_Y = -3.8)
+  // =========================================================================
+  addCloset(-10.9, BASEMENT_Y, -2.85, Math.PI / 2);
+  addCloset(10.9, BASEMENT_Y, -1.1, -Math.PI / 2);
+
+  // Chemical Lab Workbench + Glowing Bio Vats (NW Basement)
+  {
+    const lab = new THREE.Group();
+    lab.position.set(-9.55, BASEMENT_Y, -8.7);
+    const benchTop = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.09, 2.0), ironMat);
+    benchTop.position.y = 0.92;
+    lab.add(benchTop);
+    const benchBase = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.88, 1.85), stoneMat);
+    benchBase.position.y = 0.44;
+    lab.add(benchBase);
+
+    const vatGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x15803d,
+      emissiveIntensity: 1.0,
+      roughness: 0.2,
+    });
+    const vat = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.65, 12), vatGlowMat);
+    vat.position.set(-0.45, 1.28, -0.55);
+    lab.add(vat);
+    scene.add(lab);
+  }
+
+  // Interrogation / Torture Room Desk + Easter Egg Lore Paper + Iron Cage Bars (SW Basement)
+  const loreNoteMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.015, 0.52),
+    new THREE.MeshStandardMaterial({
+      color: 0xf4e4c1,
+      emissive: 0x6b4c1a,
+      emissiveIntensity: 0.45,
+      roughness: 0.8,
+    }),
+  );
+  {
+    const desk = new THREE.Group();
+    desk.position.set(-7.2, BASEMENT_Y, 5.2);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.09, 1.2), oakWood);
+    top.position.y = 0.8;
+    desk.add(top);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.76, 1.0), darkWood);
+    body.position.y = 0.38;
+    desk.add(body);
+
+    loreNoteMesh.position.set(0, 0.86, 0.08);
+    loreNoteMesh.rotation.y = 0.22;
+    desk.add(loreNoteMesh);
+
+    const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.16, 8), sheetMat);
+    candle.position.set(-0.42, 0.92, -0.18);
+    desk.add(candle);
+    const flame = new THREE.Mesh(
+      new THREE.SphereGeometry(0.032, 6, 6),
+      new THREE.MeshStandardMaterial({ color: 0xffb703, emissive: 0xff7b00, emissiveIntensity: 2.2 }),
+    );
+    flame.position.set(-0.42, 1.02, -0.18);
+    desk.add(flame);
+    scene.add(desk);
+
+    // Grim iron torture cage bars in SW corner
+    const cage = new THREE.Group();
+    cage.position.set(-11.2, BASEMENT_Y, 5.5);
+    for (let i = 0; i < 6; i++) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 3.2, 6), ironMat);
+      bar.position.set(0, 1.6, i * 0.48 - 1.2);
+      cage.add(bar);
+    }
+    scene.add(cage);
+  }
+
+  // Boiler Furnace Unit + Spinning Steam Valve Rig + Escaping Steam Cone (NE Basement)
+  const boilerValveRig = new THREE.Group();
+  const boilerSteamMesh = new THREE.Mesh(
+    new THREE.ConeGeometry(0.55, 1.8, 10),
+    new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      emissive: 0x93c5fd,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    }),
+  );
+  {
+    const boiler = new THREE.Group();
+    boiler.position.set(10.6, BASEMENT_Y, -6.9);
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 2.2, 14), ironMat);
+    tank.position.y = 1.1;
+    boiler.add(tank);
+
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.8, 10), ironMat);
+    pipe.rotation.z = Math.PI / 2;
+    pipe.position.set(-0.9, 1.45, 0);
+    boiler.add(pipe);
+
+    const furnaceGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.45, 0.6),
+      new THREE.MeshStandardMaterial({
+        color: 0xff5a1f,
+        emissive: 0xff4500,
+        emissiveIntensity: 2.0,
+      }),
+    );
+    furnaceGlow.position.set(-0.82, 0.6, 0);
+    boiler.add(furnaceGlow);
+
+    boilerValveRig.position.set(-0.92, 1.45, 0);
+    const valveWheel = new THREE.Mesh(
+      new THREE.TorusGeometry(0.18, 0.03, 6, 14),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45 }),
+    );
+    valveWheel.rotation.y = Math.PI / 2;
+    boilerValveRig.add(valveWheel);
+    boilerValveRig.visible = false;
+    boiler.add(boilerValveRig);
+
+    boilerSteamMesh.position.set(-1.3, 1.9, 0);
+    boilerSteamMesh.rotation.z = 0.55;
+    boiler.add(boilerSteamMesh);
+
+    scene.add(boiler);
+  }
+
+  // Rusted Steel Chest in Basement Torture Room (contains clock_cog)
+  const chestLidPivot = new THREE.Group();
+  {
+    const chest = new THREE.Group();
+    chest.position.set(-10.0, BASEMENT_Y, 9.2);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.8, 1.25), ironMat);
+    body.position.y = 0.4;
+    chest.add(body);
+
+    const rustBands = new THREE.Mesh(
+      new THREE.BoxGeometry(1.44, 0.12, 1.28),
+      new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.78, metalness: 0.55 }),
+    );
+    rustBands.position.y = 0.72;
+    chest.add(rustBands);
+
+    chestLidPivot.position.set(-0.7, 0.82, 0);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.14, 1.3), stoneMat);
+    lid.position.set(0.7, 0.06, 0);
+    chestLidPivot.add(lid);
+    chest.add(chestLidPivot);
+
+    scene.add(chest);
+  }
+
   return {
     fireLight,
     emberMesh,
@@ -683,6 +953,10 @@ export function buildManorFurniture(
       crateLidPivot,
       clockPendulumPivot,
       clockDrawerGroup,
+      boilerValveRig,
+      boilerSteamMesh,
+      chestLidPivot,
+      loreNoteMesh,
     },
   };
 }

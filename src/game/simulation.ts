@@ -1,4 +1,6 @@
 import {
+  BASEMENT_STAIR_BOUNDS,
+  BASEMENT_Y,
   DIFFICULTY_CONFIGS,
   FLOOR_HEIGHT,
   FRONT_DOOR_LOCK_NAMES,
@@ -16,6 +18,8 @@ import {
   createInitialDoors,
   createInitialItems,
   createInitialTraps,
+  isOnBasementStairs,
+  isOnUpperStairs,
   resolveActorElevation,
 } from './houseLayout';
 import type {
@@ -46,6 +50,14 @@ export interface SimInput {
 }
 
 const NODE_MAP = new Map(NAV_GRAPH.map((n) => [n.id, n]));
+export const JUMPSCARE_DURATION = 1.55;
+export const DAY5_CUTSCENE_DURATION = 5.4;
+
+function resolveFlatFloorY(y: number): number {
+  if (y <= BASEMENT_Y * 0.5) return BASEMENT_Y;
+  if (y >= FLOOR_HEIGHT * 0.5) return FLOOR_HEIGHT;
+  return 0;
+}
 
 export function getDoorCollider(door: DoorDef): AABB | null {
   if (door.openProgress > 0.45 && !door.isFrontExit) return null;
@@ -176,20 +188,37 @@ export function hasLineOfSight(
   bz: number,
   doors: DoorDef[],
 ): boolean {
-  // Check Floor 1 floor slab occlusion when ray crosses between Floor 0 and Floor 1
-  const slabY = FLOOR_HEIGHT - 0.15;
-  if ((ay < slabY && by > slabY) || (by < slabY && ay > slabY)) {
+  // Check Floor 1 floor slab occlusion (y = FLOOR_HEIGHT - 0.15)
+  const slabY1 = FLOOR_HEIGHT - 0.15;
+  if ((ay < slabY1 && by > slabY1) || (by < slabY1 && ay > slabY1)) {
     const dy = by - ay;
     if (Math.abs(dy) > 1e-6) {
-      const t = (slabY - ay) / dy;
+      const t = (slabY1 - ay) / dy;
       const ix = ax + (bx - ax) * t;
       const iz = az + (bz - az) * t;
-      const overStairwell =
+      const overUpperStairwell =
         ix >= STAIR_BOUNDS.minX - 0.15 &&
         ix <= STAIR_BOUNDS.maxX + 0.15 &&
         iz >= STAIR_BOUNDS.endZ - 0.15 &&
         iz <= STAIR_BOUNDS.startZ + 0.15;
-      if (!overStairwell) return false;
+      if (!overUpperStairwell) return false;
+    }
+  }
+
+  // Check Floor 0 / Basement ceiling slab occlusion (y = -0.15)
+  const slabY0 = -0.15;
+  if ((ay < slabY0 && by > slabY0) || (by < slabY0 && ay > slabY0)) {
+    const dy = by - ay;
+    if (Math.abs(dy) > 1e-6) {
+      const t = (slabY0 - ay) / dy;
+      const ix = ax + (bx - ax) * t;
+      const iz = az + (bz - az) * t;
+      const overBaseStairwell =
+        ix >= BASEMENT_STAIR_BOUNDS.startX - 0.15 &&
+        ix <= BASEMENT_STAIR_BOUNDS.endX + 0.15 &&
+        iz >= BASEMENT_STAIR_BOUNDS.minZ - 0.15 &&
+        iz <= BASEMENT_STAIR_BOUNDS.maxZ + 0.15;
+      if (!overBaseStairwell) return false;
     }
   }
 
@@ -208,11 +237,18 @@ export function hasLineOfSight(
 }
 
 export function findNearestNavNode(x: number, y: number, z: number): string {
+  const onUpper = isOnUpperStairs(x, z, y);
+  const onBase = isOnBasementStairs(x, z, y);
   let bestId = NAV_GRAPH[0].id;
   let bestDist = Infinity;
+
   for (let i = 0; i < NAV_GRAPH.length; i++) {
     const n = NAV_GRAPH[i];
-    const dy = (n.y - y) * 1.9;
+    if (n.isStairInterior) {
+      if (n.id.startsWith('stair_') && !onUpper) continue;
+      if (n.id.startsWith('bstair_') && !onBase) continue;
+    }
+    const dy = (n.y - y) * 2.1;
     const d = (n.x - x) * (n.x - x) + dy * dy + (n.z - z) * (n.z - z);
     if (d < bestDist) {
       bestDist = d;
@@ -306,8 +342,11 @@ export function createSimulation(
     maxDays: 5,
     elapsedSeconds: 0,
     outcome: 'none',
+    jumpscareTimer: 0,
+    day5CutsceneTimer: 0,
     dayTransitionTimer: 0,
     dayTransitionMessage: '',
+    readingLore: false,
     player: {
       x: PLAYER_SPAWN.x,
       feetY: PLAYER_SPAWN.y,
@@ -334,6 +373,12 @@ export function createSimulation(
       targetX: firstPatrolNode.x,
       targetY: firstPatrolNode.y,
       targetZ: firstPatrolNode.z,
+      lastChaseX: GRANNY_SPAWN.x,
+      lastChaseY: GRANNY_SPAWN.y,
+      lastChaseZ: GRANNY_SPAWN.z,
+      hasChaseTrail: false,
+      trapCooldown: 0,
+      stuckTimer: 0,
       patrolIndex: 0,
       pathQueue: findPathBetweenPoints(
         GRANNY_SPAWN.x,
@@ -361,6 +406,9 @@ export function createSimulation(
       safeOpened: false,
       crateOpened: false,
       clockFixed: false,
+      boilerFixed: false,
+      chestMelted: false,
+      loreFound: false,
       grannyStunCount: 0,
     },
     doors: createInitialDoors(),
@@ -369,13 +417,18 @@ export function createSimulation(
     recentNoise: null,
     hitstopTimer: 0,
     trauma: 0,
-    bannerMessage: 'استكشف الطابقين وأنجز المهام السرية لفتح أقفال الباب الرئيسي!',
-    bannerTimer: 5.0,
+    bannerMessage:
+      'استكشف الطابقين والطابق السفلي وأنجز المهام السرية لفتح أقفال الباب الرئيسي!',
+    bannerTimer: 5.5,
   };
 }
 
 export function resetDayPositions(sim: SimulationState): void {
   const firstPatrolNode = NODE_MAP.get(PATROL_ROUTE[0])!;
+  sim.jumpscareTimer = 0;
+  sim.day5CutsceneTimer = 0;
+  sim.readingLore = false;
+
   sim.player.x = PLAYER_SPAWN.x;
   sim.player.feetY = PLAYER_SPAWN.y;
   sim.player.z = PLAYER_SPAWN.z;
@@ -411,6 +464,8 @@ export function resetDayPositions(sim: SimulationState): void {
   sim.granny.targetX = firstPatrolNode.x;
   sim.granny.targetY = firstPatrolNode.y;
   sim.granny.targetZ = firstPatrolNode.z;
+  sim.granny.hasChaseTrail = false;
+  sim.granny.stuckTimer = 0;
   sim.granny.pathQueue = findPathBetweenPoints(
     GRANNY_SPAWN.x,
     GRANNY_SPAWN.y,
@@ -425,6 +480,18 @@ export function resetDayPositions(sim: SimulationState): void {
   sim.granny.sawPlayerHide = false;
   sim.recentNoise = null;
   sim.hitstopTimer = 0;
+}
+
+export function closeLoreReading(sim: SimulationState): void {
+  sim.readingLore = false;
+}
+
+export function skipDay5Cutscene(sim: SimulationState): void {
+  if (sim.day5CutsceneTimer > 0) {
+    sim.day5CutsceneTimer = 0;
+    sim.gameState = 'gameover';
+    sim.outcome = 'caught_final';
+  }
 }
 
 export function emitNoise(
@@ -561,21 +628,22 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
     }
   }
 
-  // 3. Check Legendary Mission Interactables
+  // 3. Check Legendary Mission Interactables + Lore Easter Egg
   for (let i = 0; i < MISSION_INTERACTABLES.length; i++) {
     const def = MISSION_INTERACTABLES[i];
-    if (Math.abs(def.y - (p.feetY + 0.9)) > 1.8) continue;
+    if (Math.abs(def.y - (p.feetY + 0.9)) > 1.85) continue;
 
-    // Skip already completed mission targets (once safe/crate/clock unlocked, reveal item directly)
     if (def.id === 'breaker_box' && sim.missions.fuseInstalled) continue;
     if (def.id === 'electronic_safe' && sim.missions.safeOpened) continue;
     if (def.id === 'nailed_crate' && sim.missions.crateOpened) continue;
     if (def.id === 'grandfather_clock' && sim.missions.clockFixed) continue;
+    if (def.id === 'boiler_unit' && sim.missions.boilerFixed) continue;
+    if (def.id === 'rusted_chest' && sim.missions.chestMelted) continue;
 
     const dx = def.x - p.x;
     const dz = def.z - p.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 2.4) {
+    if (dist < 2.5) {
       const dot = (dx * dirX + dz * dirZ) / Math.max(dist, 0.001);
       if (dot > 0.35) {
         let canActivate = false;
@@ -599,6 +667,19 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
           promptAr = canActivate
             ? 'ركّب ترس الساعة في ساعة الجد'
             : 'ساعة متوقفة — تحتاج: ترس الساعة';
+        } else if (def.id === 'boiler_unit') {
+          canActivate = p.heldItem === 'steam_valve';
+          promptAr = canActivate
+            ? 'ركّب صمام البخار لإغلاق المرجل'
+            : 'مرجل البخار يتسرب — تحتاج: صمام البخار';
+        } else if (def.id === 'rusted_chest') {
+          canActivate = p.heldItem === 'chemical_acid';
+          promptAr = canActivate
+            ? 'اسكب الأسيد الكيميائي لإذابة قفل الصندوق'
+            : 'صندوق فولاذي صدئ — تحتاج: الأسيد الكيميائي';
+        } else if (def.id === 'lore_note') {
+          canActivate = true;
+          promptAr = 'اقرأ المذكرة السرية (قصة المنزل)';
         }
 
         const score = dist - dot * 0.55;
@@ -709,6 +790,59 @@ export function stepSimulation(
     if (sim.bannerTimer === 0) sim.bannerMessage = '';
   }
 
+  // Pause simulation gently while reading Easter Egg lore sheet
+  if (sim.readingLore) {
+    if (input.interactPressed || input.dropPressed) {
+      sim.readingLore = false;
+    }
+    return events;
+  }
+
+  // 1. Real 3D Jumpscare Sequence before Day transition / Day 5 execution cutscene
+  if (sim.jumpscareTimer > 0) {
+    sim.jumpscareTimer = Math.max(0, sim.jumpscareTimer - dt);
+    sim.trauma = 0.85;
+    if (sim.jumpscareTimer === 0) {
+      if (sim.day >= sim.maxDays) {
+        // Transition into Day 5 Basement Execution Story Cutscene!
+        sim.day5CutsceneTimer = DAY5_CUTSCENE_DURATION;
+        sim.player.isHidden = false;
+        sim.player.x = -7.2;
+        sim.player.feetY = BASEMENT_Y;
+        sim.player.y = BASEMENT_Y + 0.65;
+        sim.player.z = 7.45;
+        sim.player.yaw = 0; // Looking North toward Granny
+        sim.player.pitch = 0.25;
+        sim.granny.x = -7.2;
+        sim.granny.y = BASEMENT_Y;
+        sim.granny.z = 5.95;
+        sim.granny.yaw = Math.PI; // Facing +Z toward player
+        sim.granny.state = 'attack_windup';
+      } else {
+        sim.day += 1;
+        sim.dayTransitionTimer = 2.0;
+        sim.dayTransitionMessage = `أمسكت بك الجدة... بداية اليوم ${sim.day}`;
+      }
+    }
+    return events;
+  }
+
+  // 2. Day 5 Final Story & Execution Cutscene in the Basement
+  if (sim.day5CutsceneTimer > 0) {
+    const prev = sim.day5CutsceneTimer;
+    sim.day5CutsceneTimer = Math.max(0, sim.day5CutsceneTimer - dt);
+    if (prev > 0.35 && sim.day5CutsceneTimer <= 0.35) {
+      sim.trauma = 1.0;
+      events.push({ type: 'jumpscare' });
+    }
+    if (sim.day5CutsceneTimer === 0) {
+      sim.gameState = 'gameover';
+      sim.outcome = 'caught_final';
+    }
+    return events;
+  }
+
+  // 3. Day Transition Overlay (Days 1-4)
   if (sim.dayTransitionTimer > 0) {
     sim.dayTransitionTimer = Math.max(0, sim.dayTransitionTimer - dt);
     if (sim.dayTransitionTimer === 0) {
@@ -802,7 +936,49 @@ export function stepSimulation(
         setBanner(sim, `التقطت ${target.item.nameAr} — ${target.item.hintAr}`, 4.0);
         events.push({ type: 'pickup', itemId: target.item.itemId });
       } else if (target.kind === 'mission') {
-        if (target.def.id === 'breaker_box' && target.canActivate) {
+        if (target.def.id === 'lore_note') {
+          sim.missions.loreFound = true;
+          sim.readingLore = true;
+          setBanner(sim, 'اكتشفت المذكرة السرية المنسية في القبو!', 4.0);
+          events.push({
+            type: 'lore_open',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else if (target.def.id === 'boiler_unit' && target.canActivate) {
+          sim.missions.boilerFixed = true;
+          p.heldItem = null;
+          revealWorldItem(sim, 'item_chemical_acid');
+          emitNoise(sim, target.def.x, target.def.y, target.def.z, 12.0, 'إصلاح مرجل البخار!');
+          setBanner(
+            sim,
+            'توقف تسرب البخار! انفتح المختبر الكيميائي بالقبو — التقط الأسيد الكيميائي!',
+            4.6,
+          );
+          events.push({
+            type: 'mission_step',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else if (target.def.id === 'rusted_chest' && target.canActivate) {
+          sim.missions.chestMelted = true;
+          p.heldItem = null;
+          revealWorldItem(sim, 'item_clock_cog');
+          emitNoise(sim, target.def.x, target.def.y, target.def.z, 10.5, 'ذوبان قفل الصندوق!');
+          setBanner(
+            sim,
+            'ذاب القفل الصدئ! التقط ترس الساعة من الصندوق الفولاذي بالقبو!',
+            4.5,
+          );
+          events.push({
+            type: 'mission_step',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else if (target.def.id === 'breaker_box' && target.canActivate) {
           sim.missions.fuseInstalled = true;
           sim.missions.safeOpened = true;
           p.heldItem = null;
@@ -914,7 +1090,6 @@ export function stepSimulation(
         events.push({ type: 'bow_shot', x: p.x, y: p.y, z: p.z });
         emitNoise(sim, p.x, p.feetY, p.z, 11.0, 'إطلاق سهم تخدير');
 
-        // 3D ray check against Granny
         const g = sim.granny;
         const cosPitch = Math.cos(p.pitch);
         const rayX = -Math.sin(p.yaw) * cosPitch;
@@ -1014,7 +1189,7 @@ export function stepSimulation(
     }
   }
 
-  // Player Movement + Staircase Elevation
+  // Player Movement + 3-Floor Staircase Elevation
   if (p.trappedTimer > 0) {
     p.trappedTimer = Math.max(0, p.trappedTimer - dt);
     sim.trauma = Math.max(sim.trauma, 0.25);
@@ -1088,6 +1263,82 @@ export function stepSimulation(
   return events;
 }
 
+function tryPlaceDynamicBearTrap(
+  sim: SimulationState,
+  events: SimEvent[],
+): { placed: boolean; trapX: number; trapY: number; trapZ: number } {
+  const g = sim.granny;
+  const cfg = DIFFICULTY_CONFIGS[sim.difficulty];
+  if (!g.hasChaseTrail || g.trapCooldown > 0) {
+    return { placed: false, trapX: 0, trapY: 0, trapZ: 0 };
+  }
+
+  const tx = Math.max(-10.8, Math.min(10.8, g.lastChaseX));
+  const tz = Math.max(-10.8, Math.min(10.8, g.lastChaseZ));
+  const ty = resolveFlatFloorY(g.lastChaseY);
+
+  // Never block staircases directly
+  if (isOnUpperStairs(tx, tz, ty) || isOnBasementStairs(tx, tz, ty)) {
+    g.hasChaseTrail = false;
+    return { placed: false, trapX: 0, trapY: 0, trapZ: 0 };
+  }
+
+  // Avoid stacking onto an existing trap
+  const tooClose = sim.traps.some(
+    (tr) => Math.abs(tr.y - ty) < 0.8 && Math.hypot(tr.x - tx, tr.z - tz) < 1.8,
+  );
+  if (tooClose) {
+    g.hasChaseTrail = false;
+    return { placed: false, trapX: 0, trapY: 0, trapZ: 0 };
+  }
+
+  // Keep trap count bounded by difficulty (recycle oldest if max reached)
+  if (sim.traps.length >= cfg.trapCount) {
+    sim.traps.shift();
+  }
+
+  const trapFloor: -1 | 0 | 1 =
+    ty <= BASEMENT_Y * 0.5 ? -1 : ty >= FLOOR_HEIGHT * 0.5 ? 1 : 0;
+
+  sim.traps.push({
+    id: `dyn_trap_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+    floor: trapFloor,
+    x: tx,
+    y: ty,
+    z: tz,
+    triggered: false,
+    cooldown: 0,
+  });
+
+  g.trapCooldown = 11.0;
+  g.hasChaseTrail = false;
+  events.push({ type: 'trap_place', x: tx, y: ty, z: tz });
+  setBanner(
+    sim,
+    'وضعت الجدة مصيدة دب في آخر مكان طاردتك فيه ثم هربت!',
+    3.5,
+  );
+  return { placed: true, trapX: tx, trapY: ty, trapZ: tz };
+}
+
+function chooseRetreatPatrolIndex(
+  fromX: number,
+  fromY: number,
+  fromZ: number,
+): number {
+  let bestIdx = 0;
+  let bestScore = -1;
+  for (let i = 0; i < PATROL_ROUTE.length; i++) {
+    const n = NODE_MAP.get(PATROL_ROUTE[i])!;
+    const dist = Math.hypot(n.x - fromX, (n.y - fromY) * 1.4, n.z - fromZ);
+    if (dist > bestScore) {
+      bestScore = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
 function stepGrannyAI(
   sim: SimulationState,
   dt: number,
@@ -1098,10 +1349,15 @@ function stepGrannyAI(
   const p = sim.player;
   const cfg = DIFFICULTY_CONFIGS[sim.difficulty];
 
+  if (g.trapCooldown > 0) {
+    g.trapCooldown = Math.max(0, g.trapCooldown - dt);
+  }
+
   if (g.state === 'stunned') {
     g.stunTimer = Math.max(0, g.stunTimer - dt);
     if (g.stunTimer === 0) {
       g.state = 'patrol';
+      g.stuckTimer = 0;
       const nextNode = NODE_MAP.get(PATROL_ROUTE[g.patrolIndex])!;
       g.pathQueue = findPathBetweenPoints(
         g.x,
@@ -1127,6 +1383,7 @@ function stepGrannyAI(
   if (canSeePlayer) {
     if (g.state !== 'chase' && g.state !== 'attack_windup') {
       g.state = 'chase';
+      g.stuckTimer = 0;
       if (sim.elapsedSeconds - g.lastAlertTime > 4.0) {
         g.lastAlertTime = sim.elapsedSeconds;
         events.push({ type: 'granny_alert' });
@@ -1136,6 +1393,14 @@ function stepGrannyAI(
     g.targetY = p.feetY;
     g.targetZ = p.z;
     g.stateTimer = 5.0;
+
+    // Record player's last flat-floor location during chase for dynamic Bear Trap placement!
+    if (!isOnUpperStairs(p.x, p.z, p.feetY) && !isOnBasementStairs(p.x, p.z, p.feetY)) {
+      g.lastChaseX = p.x;
+      g.lastChaseY = resolveFlatFloorY(p.feetY);
+      g.lastChaseZ = p.z;
+      g.hasChaseTrail = true;
+    }
   }
 
   if (g.state === 'attack_windup') {
@@ -1147,18 +1412,11 @@ function stepGrannyAI(
         Math.abs(p.feetY - g.y) < 1.8 &&
         (!p.isHidden || g.sawPlayerHide)
       ) {
-        sim.hitstopTimer = 0.07;
-        sim.trauma = 0.95;
+        // Trigger 3D Jumpscare immediately on catch (transitions to next day or Day 5 execution cutscene)
+        sim.jumpscareTimer = JUMPSCARE_DURATION;
+        sim.hitstopTimer = 0.06;
+        sim.trauma = 1.0;
         events.push({ type: 'jumpscare' });
-
-        if (sim.day >= sim.maxDays) {
-          sim.gameState = 'gameover';
-          sim.outcome = 'caught_final';
-        } else {
-          sim.day += 1;
-          sim.dayTransitionTimer = 2.1;
-          sim.dayTransitionMessage = `أمسكت بك الجدة... بداية اليوم ${sim.day}`;
-        }
         return;
       } else {
         g.state = 'chase';
@@ -1179,7 +1437,14 @@ function stepGrannyAI(
       return;
     }
 
-    if (canSeePlayer && Math.abs(p.feetY - g.y) < 1.2) {
+    const sameFlatLevel =
+      Math.abs(p.feetY - g.y) < 0.45 &&
+      !isOnUpperStairs(g.x, g.z, g.y) &&
+      !isOnUpperStairs(p.x, p.z, p.feetY) &&
+      !isOnBasementStairs(g.x, g.z, g.y) &&
+      !isOnBasementStairs(p.x, p.z, p.feetY);
+
+    if (canSeePlayer && sameFlatLevel) {
       g.pathQueue = [{ x: p.x, y: p.feetY, z: p.z }];
     } else {
       g.stateTimer -= dt;
@@ -1194,7 +1459,15 @@ function stepGrannyAI(
         );
       }
       if (g.stateTimer <= 0) {
+        // Granny lost chase -> place Bear Trap at last chase point & retreat away!
+        const res = tryPlaceDynamicBearTrap(sim, events);
         g.state = 'patrol';
+        g.stuckTimer = 0;
+        if (res.placed) {
+          g.patrolIndex = chooseRetreatPatrolIndex(res.trapX, res.trapY, res.trapZ);
+        } else {
+          g.patrolIndex = (g.patrolIndex + 1) % PATROL_ROUTE.length;
+        }
         const nextNode = NODE_MAP.get(PATROL_ROUTE[g.patrolIndex])!;
         g.pathQueue = findPathBetweenPoints(
           g.x,
@@ -1210,6 +1483,7 @@ function stepGrannyAI(
     g.stateTimer -= dt;
     if (g.pathQueue.length === 0 || g.stateTimer <= 0) {
       g.state = 'patrol';
+      g.stuckTimer = 0;
       const nextNode = NODE_MAP.get(PATROL_ROUTE[g.patrolIndex])!;
       g.pathQueue = findPathBetweenPoints(
         g.x,
@@ -1238,7 +1512,7 @@ function stepGrannyAI(
   for (let i = 0; i < sim.doors.length; i++) {
     const d = sim.doors[i];
     if (d.isFrontExit || d.isOpen) continue;
-    if (Math.abs(d.y - g.y) < 1.6 && Math.hypot(d.x - g.x, d.z - g.z) < 1.6) {
+    if (Math.abs(d.y - g.y) < 1.6 && Math.hypot(d.x - g.x, d.z - g.z) < 1.65) {
       d.isOpen = true;
       events.push({ type: 'door', x: d.x, y: d.y, z: d.z });
     }
@@ -1246,13 +1520,25 @@ function stepGrannyAI(
 
   if (g.pathQueue.length > 0) {
     const wp = g.pathQueue[0];
-    const dx = wp.x - g.x;
+    let targetWpX = wp.x;
+    let targetWpZ = wp.z;
+
+    // Gentle center-channel alignment inside both staircases so Granny never brushes edges/rails
+    if (isOnUpperStairs(g.x, g.z, g.y) && Math.abs(wp.x) < 0.5) {
+      targetWpX = 0;
+    }
+    if (isOnBasementStairs(g.x, g.z, g.y) && Math.abs(wp.z - 6.0) < 0.5) {
+      targetWpZ = 6.0;
+    }
+
+    const dx = targetWpX - g.x;
     const dy = wp.y - g.y;
-    const dz = wp.z - g.z;
+    const dz = targetWpZ - g.z;
     const distXZ = Math.hypot(dx, dz);
 
     if (distXZ < 0.48 && Math.abs(dy) < 1.35) {
       g.pathQueue.shift();
+      g.stuckTimer = 0;
     } else if (distXZ > 0.001) {
       const speed =
         (g.state === 'chase'
@@ -1267,7 +1553,7 @@ function stepGrannyAI(
       let diff = desiredYaw - g.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      g.yaw += diff * Math.min(1, dt * 7);
+      g.yaw += diff * Math.min(1, dt * 8);
 
       const grannyCols = activeColliders.filter(
         (c) => !c.id.startsWith('door_') || c.id === 'door_front_exit',
@@ -1285,8 +1571,26 @@ function stepGrannyAI(
       g.y = resolveActorElevation(g.x, g.z, g.y);
       g.walkPhase += moved * 3.2;
 
-      if (moved < speed * dt * 0.15 && g.pathQueue.length > 1) {
-        g.pathQueue.shift();
+      if (moved < speed * dt * 0.22) {
+        g.stuckTimer += dt;
+        if (g.stuckTimer > 0.35) {
+          g.stuckTimer = 0;
+          const finalGoal = g.pathQueue[g.pathQueue.length - 1];
+          if (g.pathQueue.length > 1) {
+            g.pathQueue.shift();
+          } else if (finalGoal) {
+            g.pathQueue = findPathBetweenPoints(
+              g.x,
+              g.y,
+              g.z,
+              finalGoal.x,
+              finalGoal.y,
+              finalGoal.z,
+            );
+          }
+        }
+      } else {
+        g.stuckTimer = 0;
       }
     } else {
       g.pathQueue.shift();
@@ -1332,13 +1636,28 @@ export function buildMissionChecklist(sim: SimulationState): MissionStepSummary[
   const locksUnlocked = countUnlockedLocks(sim.locks);
   return [
     {
+      id: 'boiler',
+      titleAr: 'أغلق مرجل البخار بصمام البخار (الطابق السفلي)',
+      completed: sim.missions.boilerFixed,
+    },
+    {
+      id: 'chest',
+      titleAr: 'أذب قفل الصندوق الفولاذي بالأسيد (غرفة التعذيب)',
+      completed: sim.missions.chestMelted,
+    },
+    {
+      id: 'clock',
+      titleAr: 'أصلح ساعة الجد بالترس في الرواق الأرضي',
+      completed: sim.missions.clockFixed,
+    },
+    {
       id: 'power',
       titleAr: 'ركّب الفيوز في لوحة الكهرباء بالعلية (الطابق ٢)',
       completed: sim.missions.fuseInstalled,
     },
     {
       id: 'safe',
-      titleAr: 'احصل على المفتاح الرئيسي من الخزنة (جناح الجدة - الطابق ٢)',
+      titleAr: 'احصل على المفتاح الرئيسي من الخزنة (الطابق ٢)',
       completed:
         sim.missions.safeOpened &&
         (sim.player.heldItem === 'master_key' ||
@@ -1347,13 +1666,8 @@ export function buildMissionChecklist(sim: SimulationState): MissionStepSummary[
     },
     {
       id: 'crate',
-      titleAr: 'اكسر الصندوق المغلق بالعتلة في المكتبة السرية (الطابق ٢)',
+      titleAr: 'اكسر صندوق المكتبة بالعتلة الحديدية (الطابق ٢)',
       completed: sim.missions.crateOpened,
-    },
-    {
-      id: 'clock',
-      titleAr: 'أصلح ساعة الجد بالترس في الرواق الأرضي',
-      completed: sim.missions.clockFixed,
     },
     {
       id: 'escape',
@@ -1365,14 +1679,20 @@ export function buildMissionChecklist(sim: SimulationState): MissionStepSummary[
 
 function getActiveMissionHint(sim: SimulationState): string {
   const held = sim.player.heldItem;
+  if (held === 'steam_valve' && !sim.missions.boilerFixed) {
+    return 'انزل إلى الطابق السفلي وركّب صمام البخار على المرجل الحديدي';
+  }
+  if (held === 'chemical_acid' && !sim.missions.chestMelted) {
+    return 'توجه لغرفة التحقيق بالقبو واسكب الأسيد على الصندوق الفولاذي';
+  }
+  if (held === 'clock_cog' && !sim.missions.clockFixed) {
+    return 'اصعد للرواق الأرضي وركّب ترس الساعة في ساعة الجد';
+  }
   if (held === 'fuse' && !sim.missions.fuseInstalled) {
     return 'اصعد إلى العلية بالطابق ٢ وركّب الفيوز في لوحة الكهرباء';
   }
   if (held === 'crowbar' && !sim.missions.crateOpened) {
     return 'اصعد إلى المكتبة السرية بالطابق ٢ واكسر الصندوق بالعتلة';
-  }
-  if (held === 'clock_cog' && !sim.missions.clockFixed) {
-    return 'انزل إلى ساعة الجد في الرواق الأرضي وركّب الترس';
   }
   if (
     held === 'hammer' ||
@@ -1380,19 +1700,25 @@ function getActiveMissionHint(sim: SimulationState): string {
     held === 'padlock_key' ||
     held === 'master_key'
   ) {
-    return `معك ${ITEM_CATALOG[held].nameAr} — توجه إلى الباب الرئيسي بالطابق ١`;
+    return `معك ${ITEM_CATALOG[held].nameAr} — توجه إلى الباب الرئيسي بالطابق الأرضي`;
   }
   if (countUnlockedLocks(sim.locks) === 4) {
     return 'تم فتح جميع الأقفال! افتح الباب الرئيسي الآن!';
+  }
+  if (!sim.missions.boilerFixed) {
+    return 'المهمة: ابحث عن صمام البخار ثم انزل للقبو لإصلاح المرجل';
+  }
+  if (!sim.missions.chestMelted) {
+    return 'المهمة: خذ الأسيد الكيميائي من مختبر القبو وأذب قفل الصندوق';
+  }
+  if (!sim.missions.clockFixed) {
+    return 'المهمة: احمل ترس الساعة إلى ساعة الجد بالرواق الأرضي';
   }
   if (!sim.missions.fuseInstalled) {
     return 'المهمة: ابحث عن فيوز الكهرباء ثم اصعد للعلية بالطابق ٢';
   }
   if (!sim.missions.crateOpened) {
     return 'المهمة: ابحث عن العتلة الحديدية لفتح صندوق المكتبة بالطابق ٢';
-  }
-  if (!sim.missions.clockFixed) {
-    return 'المهمة: ابحث عن ترس الساعة في الطابق ٢ لإصلاح ساعة الجد';
   }
   return 'أحضر الأدوات الأربع لفتح أقفال الباب الرئيسي للهروب';
 }
@@ -1402,9 +1728,20 @@ export function getHudSnapshot(
   bestTimeSeconds: number | null,
 ): HudSnapshot {
   const interact =
-    sim.gameState === 'playing' && sim.dayTransitionTimer <= 0
+    sim.gameState === 'playing' &&
+    sim.dayTransitionTimer <= 0 &&
+    sim.jumpscareTimer <= 0 &&
+    sim.day5CutsceneTimer <= 0 &&
+    !sim.readingLore
       ? findInteractTarget(sim)
       : null;
+
+  const playerFloor: -1 | 1 | 2 =
+    sim.player.feetY <= BASEMENT_Y * 0.5
+      ? -1
+      : sim.player.feetY >= FLOOR_HEIGHT * 0.5
+        ? 2
+        : 1;
 
   return {
     gameState: sim.gameState,
@@ -1413,9 +1750,20 @@ export function getHudSnapshot(
     maxDays: sim.maxDays,
     elapsedSeconds: sim.elapsedSeconds,
     outcome: sim.outcome,
+    jumpscareActive: sim.jumpscareTimer > 0,
+    day5CutsceneActive: sim.day5CutsceneTimer > 0,
+    day5CutsceneProgress:
+      sim.day5CutsceneTimer > 0
+        ? Math.min(
+            1,
+            (DAY5_CUTSCENE_DURATION - sim.day5CutsceneTimer) /
+              DAY5_CUTSCENE_DURATION,
+          )
+        : 0,
     dayTransitionActive: sim.dayTransitionTimer > 0,
     dayTransitionMessage: sim.dayTransitionMessage,
-    playerFloor: sim.player.feetY >= FLOOR_HEIGHT * 0.5 ? 2 : 1,
+    readingLore: sim.readingLore,
+    playerFloor,
     heldItem: sim.player.heldItem,
     bowReady: sim.player.heldItem === 'stun_bow' && sim.player.bowCooldown <= 0,
     bowCooldown: sim.player.bowCooldown,

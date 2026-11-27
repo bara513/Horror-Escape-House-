@@ -12,8 +12,12 @@ const INITIAL_HUD: HudSnapshot = {
   maxDays: 5,
   elapsedSeconds: 0,
   outcome: 'none',
+  jumpscareActive: false,
+  day5CutsceneActive: false,
+  day5CutsceneProgress: 0,
   dayTransitionActive: false,
   dayTransitionMessage: '',
+  readingLore: false,
   playerFloor: 1,
   heldItem: null,
   bowReady: false,
@@ -33,6 +37,9 @@ const INITIAL_HUD: HudSnapshot = {
     safeOpened: false,
     crateOpened: false,
     clockFixed: false,
+    boilerFixed: false,
+    chestMelted: false,
+    loreFound: false,
     grannyStunCount: 0,
   },
   missionChecklist: [],
@@ -139,6 +146,8 @@ export default function App() {
           onRestart={() => managerRef.current?.startNewGame(hud.difficulty)}
           onVirtualMove={(f, r) => managerRef.current?.setVirtualMove(f, r)}
           onTouchAction={(code) => managerRef.current?.triggerActionFromTouch(code)}
+          onCloseLore={() => managerRef.current?.closeLoreReading()}
+          onSkipCutscene={() => managerRef.current?.skipDay5Cutscene()}
         />
       )}
 

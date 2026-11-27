@@ -8,6 +8,7 @@ import {
   type MissionPropRigs,
 } from './furnitureModels';
 import {
+  BASEMENT_Y,
   CEILING_TOP_Y,
   FLOOR_HEIGHT,
   STATIC_COLLIDERS,
@@ -20,8 +21,12 @@ import {
   type GrannyRig,
 } from './models';
 import {
+  DAY5_CUTSCENE_DURATION,
+  JUMPSCARE_DURATION,
+  closeLoreReading,
   createSimulation,
   getHudSnapshot,
+  skipDay5Cutscene,
   stepSimulation,
   type SimInput,
 } from './simulation';
@@ -209,9 +214,9 @@ export class HorrorSceneManager {
     hallLantern.position.set(0, 3.05, 0);
     this.scene.add(hallLantern);
 
-    const foyerLantern = new THREE.PointLight(0xffaa55, 1.45, 11, 1.7);
-    foyerLantern.position.set(0, 3.0, 9.2);
-    this.scene.add(foyerLantern);
+    const basementLantern = new THREE.PointLight(0x9ab0c9, 1.65, 16, 1.6);
+    basementLantern.position.set(0, BASEMENT_Y + 3.0, 0);
+    this.scene.add(basementLantern);
 
     const upstairsLantern = new THREE.PointLight(0xffb56b, 1.85, 14, 1.7);
     upstairsLantern.position.set(0, FLOOR_HEIGHT + 3.0, -2.5);
@@ -319,21 +324,7 @@ export class HorrorSceneManager {
   }
 
   private buildArchitecture(): void {
-    // Ground Floor (Floor 0)
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: this.textures.woodFloorMap,
-      bumpMap: this.textures.woodFloorBump,
-      bumpScale: 0.03,
-      roughness: 0.78,
-      metalness: 0.05,
-    });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(24.4, 24.4), floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-
-    // Floor 0 Hallway Carpet Runner
+    // Floor 0 Hallway Carpet Runner (Ground slab + Basement floor are built in furnitureModels.ts with stairwell cutouts)
     const carpetMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.carpetMap,
@@ -358,7 +349,7 @@ export class HorrorSceneManager {
     ceiling.position.y = CEILING_TOP_Y;
     this.scene.add(ceiling);
 
-    // Walls from STATIC_COLLIDERS (both Floor 0 and Floor 1)
+    // Walls from STATIC_COLLIDERS (Basement damp stone + Floor 0/1 Victorian wallpaper)
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.wallpaperMap,
@@ -366,6 +357,13 @@ export class HorrorSceneManager {
       bumpScale: 0.025,
       roughness: 0.86,
       metalness: 0.03,
+    });
+    const cellarWallMat = new THREE.MeshStandardMaterial({
+      color: 0x3b3d40,
+      bumpMap: this.textures.wallpaperBump,
+      bumpScale: 0.04,
+      roughness: 0.94,
+      metalness: 0.06,
     });
 
     for (const c of STATIC_COLLIDERS) {
@@ -376,7 +374,11 @@ export class HorrorSceneManager {
       const cx = (c.minX + c.maxX) * 0.5;
       const cy = (c.minY + c.maxY) * 0.5;
       const cz = (c.minZ + c.maxZ) * 0.5;
-      const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), wallMat);
+      const isBasementOnly = c.maxY <= 0;
+      const wallMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(sx, sy, sz),
+        isBasementOnly ? cellarWallMat : wallMat,
+      );
       wallMesh.position.set(cx, cy, cz);
       wallMesh.castShadow = true;
       wallMesh.receiveShadow = true;
@@ -422,9 +424,20 @@ export class HorrorSceneManager {
     }
   }
 
+  private applyAtmosphere(diff: Difficulty): void {
+    if (diff === 'nightmare') {
+      this.scene.background = new THREE.Color(0x0c0406);
+      this.scene.fog = new THREE.FogExp2(0x0c0406, 0.078);
+    } else {
+      this.scene.background = new THREE.Color(0x090b10);
+      this.scene.fog = new THREE.FogExp2(0x090b10, 0.062);
+    }
+  }
+
   public startNewGame(difficulty?: Difficulty): void {
     this.audio.unlock();
     const diff = difficulty || this.sim.difficulty;
+    this.applyAtmosphere(diff);
     this.sim = createSimulation(diff, 'playing');
     this.rebuildWorldDynamicProps();
     this.keysHeld.clear();
@@ -435,6 +448,7 @@ export class HorrorSceneManager {
 
   public setDifficulty(difficulty: Difficulty): void {
     this.sim.difficulty = difficulty;
+    this.applyAtmosphere(difficulty);
     this.pushHud(true);
   }
 
@@ -446,6 +460,20 @@ export class HorrorSceneManager {
     }
     this.sim.gameState = next;
     document.body.dataset.state = next;
+    this.pushHud(true);
+  }
+
+  public closeLoreReading(): void {
+    closeLoreReading(this.sim);
+    this.pushHud(true);
+  }
+
+  public skipDay5Cutscene(): void {
+    skipDay5Cutscene(this.sim);
+    if (this.sim.gameState === 'gameover') {
+      document.exitPointerLock?.();
+      document.body.dataset.state = 'gameover';
+    }
     this.pushHud(true);
   }
 
@@ -537,7 +565,14 @@ export class HorrorSceneManager {
 
   private onPointerDown(e: PointerEvent): void {
     this.audio.unlock();
-    if (this.sim.gameState !== 'playing') return;
+    if (
+      this.sim.gameState !== 'playing' ||
+      this.sim.readingLore ||
+      this.sim.jumpscareTimer > 0 ||
+      this.sim.day5CutsceneTimer > 0
+    ) {
+      return;
+    }
     if (this.activeLookPointerId === null) {
       this.activeLookPointerId = e.pointerId;
       this.lastPointerX = e.clientX;
@@ -556,7 +591,14 @@ export class HorrorSceneManager {
   }
 
   private onPointerMove(e: PointerEvent): void {
-    if (this.sim.gameState !== 'playing') return;
+    if (
+      this.sim.gameState !== 'playing' ||
+      this.sim.readingLore ||
+      this.sim.jumpscareTimer > 0 ||
+      this.sim.day5CutsceneTimer > 0
+    ) {
+      return;
+    }
     const sensitivity = 0.0024;
     if (document.pointerLockElement === this.renderer.domElement) {
       this.pendingYaw -= e.movementX * sensitivity;
@@ -707,8 +749,15 @@ export class HorrorSceneManager {
               this.spawnParticles(ev.x, ev.y ?? 1.0, ev.z, 22, 3.0);
             } else if (ev.type === 'mission_step' && ev.x !== undefined && ev.z !== undefined) {
               this.spawnParticles(ev.x, (ev.y ?? 0) + 0.8, ev.z, 20, 3.0);
+            } else if (ev.type === 'trap_place' && ev.x !== undefined && ev.z !== undefined) {
+              this.spawnParticles(ev.x, (ev.y ?? 0) + 0.2, ev.z, 10, 2.0);
             }
           }
+        }
+
+        // Release pointer lock cleanly when reading lore or in Day 5 cutscene / gameover
+        if (this.sim.readingLore || this.sim.day5CutsceneTimer > 0) {
+          document.exitPointerLock?.();
         }
 
         // Check if escaped or caught on final day -> save best time
@@ -743,46 +792,104 @@ export class HorrorSceneManager {
         this.audio.updateProximityHeartbeat(
           grannyDist,
           elapsed,
-          this.sim.dayTransitionTimer <= 0 && this.sim.granny.state !== 'stunned',
+          this.sim.dayTransitionTimer <= 0 &&
+            this.sim.jumpscareTimer <= 0 &&
+            this.sim.day5CutsceneTimer <= 0 &&
+            !this.sim.readingLore &&
+            this.sim.granny.state !== 'stunned',
         );
       }
 
-      // Sync Camera with Player + Walk Bob + Trauma Shake
       const p = this.sim.player;
-      const bobY = p.isHidden ? 0 : Math.sin(p.bobPhase * 2) * 0.045;
-      const shake = this.sim.trauma * this.sim.trauma;
-      const shakeX = (Math.random() - 0.5) * shake * 0.16;
-      const shakeY = (Math.random() - 0.5) * shake * 0.16;
-
-      this.camera.position.set(p.x + shakeX, p.y + bobY + shakeY, p.z);
-      this.camera.rotation.y = p.yaw + (Math.random() - 0.5) * shake * 0.08;
-      this.camera.rotation.x = p.pitch + (Math.random() - 0.5) * shake * 0.08;
-      this.flashlight.intensity = p.flashlightOn ? 4.8 : 0;
-
-      // Sync Granny Visual Rig (3D Elevation + Stunned Knock-Out Pose)
       const g = this.sim.granny;
-      this.grannyRig.root.rotation.y = g.yaw + Math.PI;
-      if (g.state === 'stunned') {
-        this.grannyRig.root.position.set(g.x, g.y + 0.28, g.z);
-        this.grannyRig.root.rotation.x = Math.PI * 0.48;
-        this.grannyRig.leftArmPivot.rotation.x = -0.3;
-        this.grannyRig.rightArmPivot.rotation.x = 0.25;
-        this.grannyRig.torsoPivot.rotation.z = 0;
-        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.1;
-      } else {
+
+      // Sync Camera & Granny Pose (Jumpscare Override vs Day 5 Execution vs Gameplay)
+      if (this.sim.jumpscareTimer > 0) {
+        const jProg = 1 - this.sim.jumpscareTimer / JUMPSCARE_DURATION;
+        const faceX = -Math.sin(g.yaw);
+        const faceZ = -Math.cos(g.yaw);
+        const lungeDist = Math.max(0.56, 0.85 - jProg * 0.28);
+        const jShakeX = (Math.random() - 0.5) * 0.09;
+        const jShakeY = (Math.random() - 0.5) * 0.09;
+        this.camera.position.set(
+          g.x + faceX * lungeDist + jShakeX,
+          g.y + 1.66 + jShakeY,
+          g.z + faceZ * lungeDist,
+        );
+        this.camera.lookAt(g.x, g.y + 1.66, g.z);
+        this.flashlight.intensity = 7.5;
+
         this.grannyRig.root.position.set(g.x, g.y, g.z);
         this.grannyRig.root.rotation.x = 0;
-        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.6;
-        const swing = Math.sin(g.walkPhase) * 0.38;
-        this.grannyRig.leftArmPivot.rotation.x = swing;
-        if (g.state === 'attack_windup') {
-          this.grannyRig.rightArmPivot.rotation.x = -1.65;
-          this.grannyRig.headPivot.rotation.x = -0.25;
+        this.grannyRig.root.rotation.y = g.yaw + Math.PI;
+        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 4.0;
+        this.grannyRig.headPivot.rotation.x = Math.sin(elapsed * 32) * 0.14;
+        this.grannyRig.headPivot.rotation.z = Math.cos(elapsed * 26) * 0.18;
+        this.grannyRig.leftArmPivot.rotation.x = -1.35 + Math.sin(elapsed * 22) * 0.25;
+        this.grannyRig.rightArmPivot.rotation.x = -1.9 + Math.sin(jProg * Math.PI * 2.5) * 1.4;
+      } else if (this.sim.day5CutsceneTimer > 0) {
+        const cProg = 1 - this.sim.day5CutsceneTimer / DAY5_CUTSCENE_DURATION;
+        const cShake = cProg > 0.72 ? 0.1 : 0.018;
+        this.camera.position.set(
+          p.x + (Math.random() - 0.5) * cShake,
+          p.y + (Math.random() - 0.5) * cShake,
+          p.z,
+        );
+        this.camera.lookAt(g.x, g.y + 1.55, g.z);
+        this.flashlight.intensity = 5.4;
+
+        this.grannyRig.root.position.set(g.x, g.y, g.z);
+        this.grannyRig.root.rotation.x = 0;
+        this.grannyRig.root.rotation.y = g.yaw + Math.PI;
+        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.8;
+        this.grannyRig.headPivot.rotation.x = 0.18;
+        this.grannyRig.headPivot.rotation.z = Math.sin(elapsed * 3) * 0.08;
+        this.grannyRig.leftArmPivot.rotation.x = -0.35;
+        if (cProg < 0.78) {
+          // Slowly raises nailed bat high over player
+          this.grannyRig.rightArmPivot.rotation.x = -0.3 - (cProg / 0.78) * 2.1;
         } else {
-          this.grannyRig.rightArmPivot.rotation.x = -swing * 0.7 - 0.25;
-          this.grannyRig.headPivot.rotation.x = Math.sin(elapsed * 2.2) * 0.08;
+          // Violent strike downward at climax!
+          const strikeT = (cProg - 0.78) / 0.22;
+          this.grannyRig.rightArmPivot.rotation.x = -2.4 + strikeT * 3.1;
         }
-        this.grannyRig.torsoPivot.rotation.z = Math.sin(g.walkPhase * 0.5) * 0.05;
+      } else {
+        // Normal First-Person Camera with Bob & Trauma Shake
+        const bobY = p.isHidden ? 0 : Math.sin(p.bobPhase * 2) * 0.045;
+        const shake = this.sim.trauma * this.sim.trauma;
+        const shakeX = (Math.random() - 0.5) * shake * 0.16;
+        const shakeY = (Math.random() - 0.5) * shake * 0.16;
+
+        this.camera.position.set(p.x + shakeX, p.y + bobY + shakeY, p.z);
+        this.camera.rotation.y = p.yaw + (Math.random() - 0.5) * shake * 0.08;
+        this.camera.rotation.x = p.pitch + (Math.random() - 0.5) * shake * 0.08;
+        this.flashlight.intensity = p.flashlightOn ? 4.8 : 0;
+
+        // Sync Granny Visual Rig
+        this.grannyRig.root.rotation.y = g.yaw + Math.PI;
+        this.grannyRig.headPivot.rotation.z = 0;
+        if (g.state === 'stunned') {
+          this.grannyRig.root.position.set(g.x, g.y + 0.28, g.z);
+          this.grannyRig.root.rotation.x = Math.PI * 0.48;
+          this.grannyRig.leftArmPivot.rotation.x = -0.3;
+          this.grannyRig.rightArmPivot.rotation.x = 0.25;
+          this.grannyRig.torsoPivot.rotation.z = 0;
+          (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.1;
+        } else {
+          this.grannyRig.root.position.set(g.x, g.y, g.z);
+          this.grannyRig.root.rotation.x = 0;
+          (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.6;
+          const swing = Math.sin(g.walkPhase) * 0.38;
+          this.grannyRig.leftArmPivot.rotation.x = swing;
+          if (g.state === 'attack_windup') {
+            this.grannyRig.rightArmPivot.rotation.x = -1.65;
+            this.grannyRig.headPivot.rotation.x = -0.25;
+          } else {
+            this.grannyRig.rightArmPivot.rotation.x = -swing * 0.7 - 0.25;
+            this.grannyRig.headPivot.rotation.x = Math.sin(elapsed * 2.2) * 0.08;
+          }
+          this.grannyRig.torsoPivot.rotation.z = Math.sin(g.walkPhase * 0.5) * 0.05;
+        }
       }
 
       // Sync Doors & Front Exit Locks
@@ -802,7 +909,7 @@ export class HorrorSceneManager {
         }
       }
 
-      // Sync Mission Prop Animations
+      // Sync Mission Prop Animations (Floor 0, Floor 1 & Basement)
       const mLerp = Math.min(1, dt * 6);
       if (this.sim.missions.fuseInstalled) {
         this.missionRigs.breakerLedMat.color.setHex(0x22c55e);
@@ -825,6 +932,18 @@ export class HorrorSceneManager {
       const targetDrawerX = this.sim.missions.clockFixed ? 0.56 : 0.2;
       this.missionRigs.clockDrawerGroup.position.x += (targetDrawerX - this.missionRigs.clockDrawerGroup.position.x) * mLerp;
 
+      this.missionRigs.boilerValveRig.visible = this.sim.missions.boilerFixed;
+      if (this.sim.missions.boilerFixed) {
+        this.missionRigs.boilerValveRig.rotation.x += dt * 3.2;
+      }
+      this.missionRigs.boilerSteamMesh.visible = !this.sim.missions.boilerFixed;
+      if (!this.sim.missions.boilerFixed) {
+        const sPulse = 0.9 + Math.sin(elapsed * 14) * 0.15;
+        this.missionRigs.boilerSteamMesh.scale.set(sPulse, 1 + Math.cos(elapsed * 11) * 0.12, sPulse);
+      }
+      const targetChestRot = this.sim.missions.chestMelted ? -1.35 : 0;
+      this.missionRigs.chestLidPivot.rotation.z += (targetChestRot - this.missionRigs.chestLidPivot.rotation.z) * mLerp;
+
       // Sync World Items
       for (const it of this.sim.items) {
         const m = this.itemMeshes.get(it.uid);
@@ -835,12 +954,23 @@ export class HorrorSceneManager {
         }
       }
 
-      // Sync Bear Traps
-      for (const tr of this.sim.traps) {
-        const m = this.trapMeshes.get(tr.id);
-        if (m) {
-          m.scale.setScalar(tr.triggered ? 0.85 : 1.0);
+      // Sync Dynamic Bear Traps (create newly placed traps + remove recycled ones)
+      const activeTrapIds = new Set(this.sim.traps.map((t) => t.id));
+      for (const [id, mesh] of this.trapMeshes.entries()) {
+        if (!activeTrapIds.has(id)) {
+          this.scene.remove(mesh);
+          this.trapMeshes.delete(id);
         }
+      }
+      for (const tr of this.sim.traps) {
+        let m = this.trapMeshes.get(tr.id);
+        if (!m) {
+          m = buildBearTrapMesh();
+          m.position.set(tr.x, tr.y, tr.z);
+          this.scene.add(m);
+          this.trapMeshes.set(tr.id, m);
+        }
+        m.scale.setScalar(tr.triggered ? 0.85 : 1.0);
       }
 
       this.pushHud(false);
