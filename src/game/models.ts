@@ -40,194 +40,842 @@ export function createContactShadow(
   return m;
 }
 
+function createGrannyTextures() {
+  const mkCanvas = (w: number, h: number) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c;
+  };
+
+  // 1. Elderly Wrinkled Skin Texture
+  const skinC = mkCanvas(256, 256);
+  const sCtx = skinC.getContext('2d')!;
+  const skinGrad = sCtx.createLinearGradient(0, 0, 0, 256);
+  skinGrad.addColorStop(0, '#c0ae9a');
+  skinGrad.addColorStop(0.55, '#ad9b86');
+  skinGrad.addColorStop(1, '#8c7a69');
+  sCtx.fillStyle = skinGrad;
+  sCtx.fillRect(0, 0, 256, 256);
+
+  // Age spots & mottled pale skin blotches
+  for (let i = 0; i < 140; i++) {
+    const x = ((i * 73) % 256);
+    const y = ((i * 137) % 256);
+    const r = 2 + (i % 7);
+    sCtx.fillStyle = i % 3 === 0 ? 'rgba(92, 69, 54, 0.16)' : 'rgba(218, 204, 185, 0.14)';
+    sCtx.beginPath();
+    sCtx.arc(x, y, r, 0, Math.PI * 2);
+    sCtx.fill();
+  }
+
+  // Deep elderly wrinkle creases
+  sCtx.strokeStyle = 'rgba(66, 48, 38, 0.34)';
+  sCtx.lineWidth = 1.4;
+  for (let y = 18; y < 245; y += 14) {
+    sCtx.beginPath();
+    sCtx.moveTo(0, y);
+    for (let x = 0; x <= 256; x += 16) {
+      sCtx.lineTo(x, y + Math.sin(x * 0.08 + y) * 2.5);
+    }
+    sCtx.stroke();
+  }
+  const skinTex = new THREE.CanvasTexture(skinC);
+  skinTex.colorSpace = THREE.SRGBColorSpace;
+
+  // 2. Tattered Victorian Nightgown Dress Texture
+  const dressC = mkCanvas(256, 256);
+  const dCtx = dressC.getContext('2d')!;
+  dCtx.fillStyle = '#473e3a';
+  dCtx.fillRect(0, 0, 256, 256);
+  // Subtle aged fabric vertical weave & faded floral motif
+  for (let x = 0; x < 256; x += 6) {
+    dCtx.fillStyle = x % 12 === 0 ? 'rgba(255,245,235,0.04)' : 'rgba(15,10,10,0.08)';
+    dCtx.fillRect(x, 0, 3, 256);
+  }
+  for (let i = 0; i < 45; i++) {
+    const fx = (i * 59) % 240 + 8;
+    const fy = (i * 97) % 200 + 12;
+    dCtx.fillStyle = 'rgba(128, 102, 96, 0.16)';
+    dCtx.beginPath();
+    dCtx.arc(fx, fy, 4, 0, Math.PI * 2);
+    dCtx.fill();
+  }
+  // Grime & dried dark stains near lower hem
+  const grimeGrad = dCtx.createLinearGradient(0, 140, 0, 256);
+  grimeGrad.addColorStop(0, 'rgba(30, 22, 18, 0)');
+  grimeGrad.addColorStop(1, 'rgba(24, 14, 12, 0.65)');
+  dCtx.fillStyle = grimeGrad;
+  dCtx.fillRect(0, 140, 256, 116);
+  dCtx.fillStyle = 'rgba(84, 14, 14, 0.42)';
+  dCtx.beginPath();
+  dCtx.ellipse(90, 165, 22, 14, 0.4, 0, Math.PI * 2);
+  dCtx.ellipse(185, 205, 16, 26, -0.3, 0, Math.PI * 2);
+  dCtx.fill();
+  const dressTex = new THREE.CanvasTexture(dressC);
+  dressTex.colorSpace = THREE.SRGBColorSpace;
+  dressTex.wrapS = THREE.RepeatWrapping;
+  dressTex.wrapT = THREE.RepeatWrapping;
+
+  // 3. Stained Dingy Cotton Apron Texture
+  const apronC = mkCanvas(256, 256);
+  const aCtx = apronC.getContext('2d')!;
+  aCtx.fillStyle = '#9c907e';
+  aCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 90; i++) {
+    aCtx.fillStyle = 'rgba(65, 52, 38, 0.08)';
+    aCtx.fillRect((i * 41) % 256, (i * 83) % 256, 8, 2);
+  }
+  // Stitch border
+  aCtx.strokeStyle = 'rgba(60, 48, 38, 0.45)';
+  aCtx.setLineDash([6, 4]);
+  aCtx.lineWidth = 2;
+  aCtx.strokeRect(8, 8, 240, 240);
+  // Rust & dried blood smears
+  aCtx.fillStyle = 'rgba(92, 18, 16, 0.48)';
+  aCtx.beginPath();
+  aCtx.ellipse(152, 118, 26, 18, 0.5, 0, Math.PI * 2);
+  aCtx.ellipse(84, 188, 18, 30, -0.2, 0, Math.PI * 2);
+  aCtx.fill();
+  const apronTex = new THREE.CanvasTexture(apronC);
+  apronTex.colorSpace = THREE.SRGBColorSpace;
+
+  // 4. Silver-Gray Fibrous Hair Texture
+  const hairC = mkCanvas(128, 128);
+  const hCtx = hairC.getContext('2d')!;
+  hCtx.fillStyle = '#7e7c77';
+  hCtx.fillRect(0, 0, 128, 128);
+  for (let x = 0; x < 128; x += 2) {
+    hCtx.fillStyle = x % 6 === 0 ? '#bcbab2' : x % 4 === 0 ? '#5b5955' : '#96948e';
+    hCtx.fillRect(x, 0, 1.5, 128);
+  }
+  const hairTex = new THREE.CanvasTexture(hairC);
+  hairTex.colorSpace = THREE.SRGBColorSpace;
+  hairTex.wrapS = THREE.RepeatWrapping;
+  hairTex.wrapT = THREE.RepeatWrapping;
+
+  // 5. Bloodshot Aged Sclera Texture
+  const scleraC = mkCanvas(128, 128);
+  const scCtx = scleraC.getContext('2d')!;
+  scCtx.fillStyle = '#dfd3ba';
+  scCtx.fillRect(0, 0, 128, 128);
+  scCtx.strokeStyle = 'rgba(145, 28, 24, 0.55)';
+  scCtx.lineWidth = 1.3;
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * Math.PI * 2;
+    scCtx.beginPath();
+    scCtx.moveTo(64 + Math.cos(ang) * 58, 64 + Math.sin(ang) * 58);
+    scCtx.lineTo(
+      64 + Math.cos(ang + 0.14) * 26,
+      64 + Math.sin(ang + 0.14) * 26,
+    );
+    scCtx.stroke();
+  }
+  const scleraTex = new THREE.CanvasTexture(scleraC);
+  scleraTex.colorSpace = THREE.SRGBColorSpace;
+
+  return { skinTex, dressTex, apronTex, hairTex, scleraTex };
+}
+
 export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
   const root = new THREE.Group();
+  const tex = createGrannyTextures();
 
   // Contact shadow disc
   root.add(createContactShadow(shadowMap, 0.65, 0.015));
 
-  // Shared materials with varied roughness/metalness
+  // Shared Horror Elderly Materials
   const dressMat = new THREE.MeshStandardMaterial({
-    color: 0x3b3532,
+    map: tex.dressTex,
     roughness: 0.92,
     metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  const apronMat = new THREE.MeshStandardMaterial({
+    map: tex.apronTex,
+    roughness: 0.9,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
   });
   const shawlMat = new THREE.MeshStandardMaterial({
-    color: 0x241f1e,
-    roughness: 0.88,
-    metalness: 0.04,
+    color: 0x322224,
+    roughness: 0.94,
+    metalness: 0.03,
+    side: THREE.DoubleSide,
   });
   const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xb7ab98,
-    roughness: 0.72,
+    map: tex.skinTex,
+    roughness: 0.78,
+    metalness: 0.02,
+  });
+  const socketShadeMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2824,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+  const lipMat = new THREE.MeshStandardMaterial({
+    color: 0x613e3b,
+    roughness: 0.74,
     metalness: 0.02,
   });
   const hairMat = new THREE.MeshStandardMaterial({
-    color: 0x8f8c86,
-    roughness: 0.85,
+    map: tex.hairTex,
+    roughness: 0.88,
+    metalness: 0.03,
+  });
+  const scleraMat = new THREE.MeshStandardMaterial({
+    map: tex.scleraTex,
+    roughness: 0.32,
+    metalness: 0.02,
+  });
+  // Subtle eerie cataract/bloodshot iris glint (controlled dynamically in sceneManager)
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: 0x9b8672,
+    emissive: 0x52140e,
+    emissiveIntensity: 0.35,
+    roughness: 0.22,
     metalness: 0.05,
   });
-  const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0xffc857,
-    emissive: 0xff6b2b,
-    emissiveIntensity: 1.6,
-    roughness: 0.2,
+  const pupilMat = new THREE.MeshStandardMaterial({
+    color: 0x050506,
+    roughness: 0.12,
+    metalness: 0.05,
+  });
+  const teethMat = new THREE.MeshStandardMaterial({
+    color: 0xb2a173,
+    roughness: 0.58,
+    metalness: 0.04,
+  });
+  const mouthCavityMat = new THREE.MeshStandardMaterial({
+    color: 0x140405,
+    roughness: 0.95,
+  });
+  const bootMat = new THREE.MeshStandardMaterial({
+    color: 0x1e1714,
+    roughness: 0.76,
+    metalness: 0.08,
+  });
+  const brassWireMat = new THREE.MeshStandardMaterial({
+    color: 0x6b593a,
+    roughness: 0.38,
+    metalness: 0.82,
+  });
+  const glassLensMat = new THREE.MeshStandardMaterial({
+    color: 0xdbe6ec,
+    transparent: true,
+    opacity: 0.22,
+    roughness: 0.15,
     metalness: 0.1,
   });
   const batWoodMat = new THREE.MeshStandardMaterial({
-    color: 0x6b4423,
-    roughness: 0.62,
-    metalness: 0.06,
+    color: 0x633d20,
+    roughness: 0.66,
+    metalness: 0.05,
+  });
+  const bloodWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x4b1210,
+    roughness: 0.5,
+    metalness: 0.08,
   });
   const steelNailMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa0a8,
-    roughness: 0.28,
-    metalness: 0.9,
+    color: 0x8e959d,
+    roughness: 0.35,
+    metalness: 0.88,
   });
 
-  // 1. Tattered Lathe Dress Skirt (bottom-center grounded at y=0)
+  // 1. Elderly Ankles & Worn Victorian Granny Boots (grounded at y = 0)
+  for (const side of [-1, 1]) {
+    const ankle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.033, 0.026, 0.22, 8),
+      skinMat,
+    );
+    ankle.position.set(side * 0.1, 0.16, 0.01);
+    root.add(ankle);
+
+    const bootUpper = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.044, 0.048, 0.1, 10),
+      bootMat,
+    );
+    bootUpper.position.set(side * 0.1, 0.075, 0.01);
+    bootUpper.castShadow = true;
+    root.add(bootUpper);
+
+    const bootFoot = new THREE.Mesh(
+      new THREE.BoxGeometry(0.088, 0.058, 0.175),
+      bootMat,
+    );
+    bootFoot.position.set(side * 0.1, 0.03, 0.045);
+    bootFoot.castShadow = true;
+    root.add(bootFoot);
+
+    const bootToe = new THREE.Mesh(
+      new THREE.SphereGeometry(0.042, 8, 8),
+      bootMat,
+    );
+    bootToe.scale.set(1.0, 0.72, 1.15);
+    bootToe.position.set(side * 0.1, 0.029, 0.125);
+    root.add(bootToe);
+  }
+
+  // 2. Pleated & Tattered Nightgown Skirt (y = 0.17 to 1.0)
   const skirtPoints = [
-    new THREE.Vector2(0.42, 0.02),
-    new THREE.Vector2(0.36, 0.45),
-    new THREE.Vector2(0.28, 0.92),
-    new THREE.Vector2(0.24, 1.05),
+    new THREE.Vector2(0.39, 0.17),
+    new THREE.Vector2(0.35, 0.38),
+    new THREE.Vector2(0.3, 0.65),
+    new THREE.Vector2(0.25, 0.88),
+    new THREE.Vector2(0.225, 1.0),
   ];
-  const skirtGeo = new THREE.LatheGeometry(skirtPoints, 14);
+  const skirtGeo = new THREE.LatheGeometry(skirtPoints, 28);
+  const sPos = skirtGeo.attributes.position;
+  for (let i = 0; i < sPos.count; i++) {
+    const vx = sPos.getX(i);
+    const vy = sPos.getY(i);
+    const vz = sPos.getZ(i);
+    const ang = Math.atan2(vz, vx);
+    const rad = Math.hypot(vx, vz);
+    const hemWeight = Math.max(0, 1 - (vy - 0.17) / 0.83);
+    const pleat = 1 + Math.sin(ang * 9) * 0.055 * hemWeight;
+    const raggedHem = vy < 0.24 ? Math.sin(ang * 7 + 1.1) * 0.028 : 0;
+    if (rad > 0.001) {
+      sPos.setXYZ(i, vx * pleat, vy + raggedHem, vz * pleat);
+    }
+  }
+  skirtGeo.computeVertexNormals();
   const skirtMesh = new THREE.Mesh(skirtGeo, dressMat);
   skirtMesh.castShadow = true;
   root.add(skirtMesh);
 
-  // 2. Torso Pivot (hunched posture)
+  // Stained Front Apron Skirt Panel + Waist Sash & Back Bow
+  const apronSkirtGeo = new THREE.CylinderGeometry(
+    0.242,
+    0.378,
+    0.72,
+    18,
+    4,
+    true,
+    -Math.PI * 0.34,
+    Math.PI * 0.68,
+  );
+  const apronSkirt = new THREE.Mesh(apronSkirtGeo, apronMat);
+  apronSkirt.position.set(0, 0.61, 0.015);
+  apronSkirt.castShadow = true;
+  root.add(apronSkirt);
+
+  // 3. Hunched Torso Pivot
   const torsoPivot = new THREE.Group();
-  torsoPivot.position.set(0, 1.02, 0);
-  torsoPivot.rotation.x = 0.22; // Creepy forward hunch
+  torsoPivot.position.set(0, 0.96, 0);
+  torsoPivot.rotation.x = 0.24; // Authentic elderly kyphosis hunch
   root.add(torsoPivot);
 
   const torsoMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.2, 0.24, 0.56, 12),
+    new THREE.CylinderGeometry(0.185, 0.23, 0.56, 14),
     dressMat,
   );
   torsoMesh.position.y = 0.28;
   torsoMesh.castShadow = true;
   torsoPivot.add(torsoMesh);
 
-  // Shawl / hunched shoulders
-  const shawlMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.26, 12, 10),
+  // Apron Waistband + Back Tied Bow (instantly readable grandma silhouette from behind!)
+  const waistBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.235, 0.238, 0.055, 16),
+    apronMat,
+  );
+  waistBand.position.y = 0.03;
+  torsoPivot.add(waistBand);
+
+  const bowKnot = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8), apronMat);
+  bowKnot.position.set(0, 0.03, -0.24);
+  torsoPivot.add(bowKnot);
+  for (const side of [-1, 1]) {
+    const bowLoop = new THREE.Mesh(
+      new THREE.TorusGeometry(0.042, 0.014, 6, 12),
+      apronMat,
+    );
+    bowLoop.position.set(side * 0.055, 0.04, -0.245);
+    bowLoop.rotation.y = side * 0.35;
+    torsoPivot.add(bowLoop);
+
+    const bowTail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.032, 0.16, 0.012),
+      apronMat,
+    );
+    bowTail.position.set(side * 0.03, -0.05, -0.245);
+    bowTail.rotation.z = side * -0.18;
+    torsoPivot.add(bowTail);
+  }
+
+  // Front Apron Chest Bib & Shoulder Straps
+  const apronBib = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.32, 0.04),
+    apronMat,
+  );
+  apronBib.position.set(0, 0.27, 0.195);
+  apronBib.rotation.x = -0.08;
+  torsoPivot.add(apronBib);
+
+  for (const side of [-1, 1]) {
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.032, 0.2, 0.28),
+      apronMat,
+    );
+    strap.position.set(side * 0.095, 0.48, 0.01);
+    strap.rotation.x = 0.1;
+    torsoPivot.add(strap);
+  }
+
+  // Distinct Hunched Upper Back (kyphosis)
+  const humpMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.175, 12, 10),
     shawlMat,
   );
-  shawlMesh.scale.set(1.15, 0.68, 0.95);
-  shawlMesh.position.set(0, 0.48, -0.02);
-  torsoPivot.add(shawlMesh);
+  humpMesh.scale.set(1.12, 0.92, 0.86);
+  humpMesh.position.set(0, 0.43, -0.11);
+  torsoPivot.add(humpMesh);
 
-  // 3. Head Pivot
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 0.6, 0.08);
-  torsoPivot.add(headPivot);
+  // Draped Knit Cardigan Shawl over Shoulders & Lapels
+  const shawlCape = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.17, 0.29, 0.25, 16, 1, true),
+    shawlMat,
+  );
+  shawlCape.scale.set(1.12, 1, 0.92);
+  shawlCape.position.set(0, 0.45, -0.01);
+  torsoPivot.add(shawlCape);
 
-  const headMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.165, 14, 12),
+  for (const side of [-1, 1]) {
+    const shoulderCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.105, 10, 8),
+      shawlMat,
+    );
+    shoulderCap.scale.set(0.86, 0.6, 0.88);
+    shoulderCap.position.set(side * 0.185, 0.46, -0.01);
+    shoulderCap.rotation.z = side * -0.32;
+    torsoPivot.add(shoulderCap);
+
+    const lapel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.065, 0.27, 0.04),
+      shawlMat,
+    );
+    lapel.position.set(side * 0.082, 0.41, 0.185);
+    lapel.rotation.z = side * 0.22;
+    torsoPivot.add(lapel);
+  }
+
+  // Tarnished Antique Brass Brooch at Throat
+  const brooch = new THREE.Mesh(
+    new THREE.TorusGeometry(0.022, 0.006, 6, 14),
+    brassWireMat,
+  );
+  brooch.position.set(0, 0.49, 0.215);
+  torsoPivot.add(brooch);
+
+  // Wrinkled Scrawny Neck
+  const neckMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.056, 0.072, 0.16, 10),
     skinMat,
   );
-  headMesh.scale.set(0.9, 1.12, 0.98);
-  headMesh.position.y = 0.14;
-  headMesh.castShadow = true;
-  headPivot.add(headMesh);
+  neckMesh.position.set(0, 0.58, 0.04);
+  torsoPivot.add(neckMesh);
 
-  // Crooked nose
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.09, 6), skinMat);
-  nose.rotation.x = Math.PI / 2.2;
-  nose.position.set(0, 0.14, 0.17);
-  headPivot.add(nose);
+  // 4. Head Pivot & Unmistakably Human Elderly Horror Face
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 0.62, 0.08);
+  torsoPivot.add(headPivot);
 
-  // Glowing Sunken Eyes
-  const eyeGeo = new THREE.SphereGeometry(0.022, 8, 8);
-  const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
-  leftEye.position.set(-0.055, 0.17, 0.14);
-  headPivot.add(leftEye);
+  // Counter-tilt face slightly upward so hunched Granny glares straight ahead
+  const headFrame = new THREE.Group();
+  headFrame.rotation.x = -0.16;
+  headPivot.add(headFrame);
 
-  const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
-  rightEye.position.set(0.055, 0.17, 0.14);
-  headPivot.add(rightEye);
-
-  // Dark gaping mouth for 3D jumpscare close-ups
-  const mouth = new THREE.Mesh(
-    new THREE.BoxGeometry(0.09, 0.048, 0.04),
-    new THREE.MeshStandardMaterial({ color: 0x120505, roughness: 0.9 }),
+  // Cranium
+  const cranium = new THREE.Mesh(
+    new THREE.SphereGeometry(0.145, 18, 14),
+    skinMat,
   );
-  mouth.position.set(0, 0.055, 0.145);
-  headPivot.add(mouth);
+  cranium.scale.set(0.88, 1.05, 0.98);
+  cranium.position.set(0, 0.155, 0);
+  cranium.castShadow = true;
+  headFrame.add(cranium);
 
-  // Hair cap + rear bun
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.172, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+  // Distinct Human Lower Jaw & Elderly Pointed Chin
+  const jawMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.088, 14, 10),
+    skinMat,
+  );
+  jawMesh.scale.set(0.92, 1.02, 1.05);
+  jawMesh.position.set(0, 0.045, 0.042);
+  jawMesh.castShadow = true;
+  headFrame.add(jawMesh);
+
+  // Gaunt Cheekbones & Human Ears
+  for (const side of [-1, 1]) {
+    const cheek = new THREE.Mesh(
+      new THREE.SphereGeometry(0.046, 10, 8),
+      skinMat,
+    );
+    cheek.scale.set(1.0, 0.8, 0.9);
+    cheek.position.set(side * 0.068, 0.112, 0.092);
+    headFrame.add(cheek);
+
+    const ear = new THREE.Mesh(
+      new THREE.SphereGeometry(0.032, 8, 8),
+      skinMat,
+    );
+    ear.scale.set(0.35, 1.15, 0.72);
+    ear.position.set(side * 0.128, 0.138, -0.005);
+    ear.rotation.y = side * -0.25;
+    headFrame.add(ear);
+  }
+
+  // Heavy Furrowed Brow Ridge + Angry White-Gray Eyebrows
+  const browRidge = new THREE.Mesh(
+    new THREE.BoxGeometry(0.165, 0.026, 0.048),
+    skinMat,
+  );
+  browRidge.position.set(0, 0.194, 0.118);
+  headFrame.add(browRidge);
+
+  for (const side of [-1, 1]) {
+    const eyebrow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.058, 0.015, 0.022),
+      hairMat,
+    );
+    eyebrow.position.set(side * 0.048, 0.2, 0.14);
+    eyebrow.rotation.z = side * -0.24; // Furious scowl angled down toward nose
+    headFrame.add(eyebrow);
+  }
+
+  // Recessed Dark Eye Sockets + Pale Bloodshot Sclera + Contracted Pupils
+  const createHumanEye = (side: -1 | 1): THREE.Mesh => {
+    const socket = new THREE.Mesh(
+      new THREE.SphereGeometry(0.033, 10, 8),
+      socketShadeMat,
+    );
+    socket.scale.set(1.15, 0.85, 0.55);
+    socket.position.set(side * 0.048, 0.156, 0.11);
+    headFrame.add(socket);
+
+    const sclera = new THREE.Mesh(
+      new THREE.SphereGeometry(0.022, 12, 10),
+      scleraMat,
+    );
+    sclera.position.set(side * 0.048, 0.156, 0.116);
+    headFrame.add(sclera);
+
+    const iris = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0105, 10, 8),
+      eyeMat,
+    );
+    iris.scale.set(1, 1, 0.45);
+    iris.position.set(side * 0.048, 0.156, 0.135);
+    headFrame.add(iris);
+
+    const pupil = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0052, 8, 8),
+      pupilMat,
+    );
+    pupil.scale.set(1, 1, 0.45);
+    pupil.position.set(side * 0.048, 0.156, 0.139);
+    headFrame.add(pupil);
+
+    // Sagging lower eye pouch
+    const eyeBag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.048, 0.012, 0.02),
+      skinMat,
+    );
+    eyeBag.position.set(side * 0.048, 0.128, 0.126);
+    headFrame.add(eyeBag);
+
+    return iris;
+  };
+  const leftEye = createHumanEye(-1);
+  const rightEye = createHumanEye(1);
+
+  // Hooked Aquiline Elderly Human Nose
+  const noseBridge = new THREE.Mesh(
+    new THREE.BoxGeometry(0.024, 0.056, 0.036),
+    skinMat,
+  );
+  noseBridge.position.set(0, 0.138, 0.142);
+  noseBridge.rotation.x = -0.35;
+  headFrame.add(noseBridge);
+
+  const noseTip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.02, 10, 8),
+    skinMat,
+  );
+  noseTip.scale.set(0.88, 0.92, 1.15);
+  noseTip.position.set(0, 0.106, 0.16);
+  headFrame.add(noseTip);
+
+  for (const side of [-1, 1]) {
+    const nostril = new THREE.Mesh(
+      new THREE.SphereGeometry(0.012, 6, 6),
+      skinMat,
+    );
+    nostril.position.set(side * 0.014, 0.105, 0.144);
+    headFrame.add(nostril);
+  }
+
+  // Withered Gaping Mouth Cavity, Lips & Crooked Yellowed Teeth
+  const mouthCavity = new THREE.Mesh(
+    new THREE.BoxGeometry(0.072, 0.036, 0.036),
+    mouthCavityMat,
+  );
+  mouthCavity.position.set(0, 0.048, 0.114);
+  headFrame.add(mouthCavity);
+
+  const upperLip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.084, 0.013, 0.025),
+    lipMat,
+  );
+  upperLip.position.set(0, 0.069, 0.126);
+  headFrame.add(upperLip);
+
+  const lowerLip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.076, 0.012, 0.022),
+    lipMat,
+  );
+  lowerLip.position.set(0, 0.027, 0.124);
+  headFrame.add(lowerLip);
+
+  // Subtle recessed crooked elderly teeth inside open mouth
+  const toothOffsets = [-0.024, -0.009, 0.009, 0.023];
+  for (let i = 0; i < toothOffsets.length; i++) {
+    const upperTooth = new THREE.Mesh(
+      new THREE.BoxGeometry(0.0085, 0.011, 0.008),
+      teethMat,
+    );
+    upperTooth.position.set(toothOffsets[i], 0.059, 0.122);
+    upperTooth.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.1;
+    headFrame.add(upperTooth);
+
+    if (i !== 2) {
+      const lowerTooth = new THREE.Mesh(
+        new THREE.BoxGeometry(0.008, 0.0095, 0.008),
+        teethMat,
+      );
+      lowerTooth.position.set(toothOffsets[i] + 0.003, 0.036, 0.12);
+      lowerTooth.rotation.z = (i % 2 === 0 ? -1 : 1) * 0.12;
+      headFrame.add(lowerTooth);
+    }
+  }
+
+  // Perched Half-Moon Granny Reading Glasses (crooked on nose bridge so eyes glare over top!)
+  const glassesGroup = new THREE.Group();
+  glassesGroup.position.set(0, 0.132, 0.148);
+  glassesGroup.rotation.z = 0.07; // Slightly crooked
+  headFrame.add(glassesGroup);
+
+  const noseWire = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.002, 0.002, 0.026, 6),
+    brassWireMat,
+  );
+  noseWire.rotation.z = Math.PI / 2;
+  glassesGroup.add(noseWire);
+
+  for (const side of [-1, 1]) {
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.026, 0.0021, 6, 16),
+      brassWireMat,
+    );
+    rim.scale.set(1.12, 0.78, 1);
+    rim.position.set(side * 0.042, 0, 0);
+    glassesGroup.add(rim);
+
+    const lens = new THREE.Mesh(
+      new THREE.CircleGeometry(0.024, 14),
+      glassLensMat,
+    );
+    lens.scale.set(1.12, 0.78, 1);
+    lens.position.set(side * 0.042, 0, 0);
+    glassesGroup.add(lens);
+
+    const earArm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0018, 0.0018, 0.14, 5),
+      brassWireMat,
+    );
+    earArm.rotation.x = Math.PI / 2;
+    earArm.position.set(side * 0.088, 0.006, -0.07);
+    earArm.rotation.y = side * -0.18;
+    glassesGroup.add(earArm);
+  }
+
+  // Parted Silver-Gray Granny Hair + Side Locks + Rear Bun with Knitting Needle
+  for (const side of [-1, 1]) {
+    const hairSide = new THREE.Mesh(
+      new THREE.SphereGeometry(0.146, 12, 10, 0, Math.PI, 0, Math.PI * 0.56),
+      hairMat,
+    );
+    hairSide.position.set(side * 0.026, 0.175, -0.008);
+    hairSide.rotation.z = side * -0.28;
+    hairSide.rotation.x = -0.18;
+    headFrame.add(hairSide);
+
+    // Swept back silver side locks tucked near ears (hugging skull, not protruding on cheeks)
+    const templeLock = new THREE.Mesh(
+      new THREE.SphereGeometry(0.042, 8, 8),
+      hairMat,
+    );
+    templeLock.scale.set(0.45, 1.45, 0.85);
+    templeLock.position.set(side * 0.118, 0.11, -0.015);
+    templeLock.rotation.z = side * 0.16;
+    templeLock.rotation.x = -0.12;
+    headFrame.add(templeLock);
+  }
+
+  const hairBack = new THREE.Mesh(
+    new THREE.SphereGeometry(0.148, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
     hairMat,
   );
-  hairCap.position.set(0, 0.16, -0.01);
-  hairCap.rotation.x = -0.25;
-  headPivot.add(hairCap);
+  hairBack.position.set(0, 0.165, -0.02);
+  hairBack.rotation.x = -Math.PI * 0.45;
+  headFrame.add(hairBack);
 
-  const hairBun = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 10), hairMat);
-  hairBun.position.set(0, 0.22, -0.17);
-  headPivot.add(hairBun);
-
-  // 4. Left Arm
-  const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.27, 0.48, 0.02);
-  torsoPivot.add(leftArmPivot);
-
-  const leftSleeve = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.055, 0.045, 0.48, 8),
-    shawlMat,
+  const hairBun = new THREE.Mesh(
+    new THREE.SphereGeometry(0.074, 12, 10),
+    hairMat,
   );
-  leftSleeve.position.y = -0.22;
-  leftArmPivot.add(leftSleeve);
+  hairBun.position.set(0, 0.195, -0.155);
+  hairBun.castShadow = true;
+  headFrame.add(hairBun);
 
-  const leftHand = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 8), skinMat);
-  leftHand.position.y = -0.47;
-  leftArmPivot.add(leftHand);
-
-  // 5. Right Arm + Nail-Studded Bat
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.27, 0.48, 0.02);
-  torsoPivot.add(rightArmPivot);
-
-  const rightSleeve = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.055, 0.045, 0.48, 8),
-    shawlMat,
-  );
-  rightSleeve.position.y = -0.22;
-  rightArmPivot.add(rightSleeve);
-
-  const rightHand = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 8), skinMat);
-  rightHand.position.y = -0.47;
-  rightArmPivot.add(rightHand);
-
-  const batMesh = new THREE.Group();
-  batMesh.position.set(0, -0.46, 0.05);
-  batMesh.rotation.x = Math.PI * 0.42;
-
-  const batBody = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.045, 0.02, 0.72, 10),
+  // Wooden Knitting Needle / Hairpin skewering the bun
+  const knittingNeedle = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0045, 0.0025, 0.24, 6),
     batWoodMat,
   );
-  batBody.position.y = 0.34;
+  knittingNeedle.position.set(0, 0.2, -0.16);
+  knittingNeedle.rotation.z = Math.PI * 0.36;
+  knittingNeedle.rotation.y = 0.25;
+  headFrame.add(knittingNeedle);
+
+  const needleBead = new THREE.Mesh(
+    new THREE.SphereGeometry(0.011, 8, 8),
+    brassWireMat,
+  );
+  needleBead.position.set(0.105, 0.245, -0.14);
+  headFrame.add(needleBead);
+
+  // 5. Left Arm (Cardigan Sleeve + Cuffed Forearm + Clawed Elderly Hand)
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(-0.26, 0.48, 0.02);
+  torsoPivot.add(leftArmPivot);
+
+  const leftUpperSleeve = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.068, 0.056, 0.25, 10),
+    shawlMat,
+  );
+  leftUpperSleeve.position.y = -0.12;
+  leftUpperSleeve.castShadow = true;
+  leftArmPivot.add(leftUpperSleeve);
+
+  const leftForearmSleeve = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.044, 0.22, 10),
+    dressMat,
+  );
+  leftForearmSleeve.position.y = -0.34;
+  leftArmPivot.add(leftForearmSleeve);
+
+  const leftWrist = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.026, 0.022, 0.06, 8),
+    skinMat,
+  );
+  leftWrist.position.y = -0.46;
+  leftArmPivot.add(leftWrist);
+
+  const leftPalm = new THREE.Mesh(
+    new THREE.BoxGeometry(0.052, 0.058, 0.032),
+    skinMat,
+  );
+  leftPalm.position.set(0, -0.5, 0.01);
+  leftArmPivot.add(leftPalm);
+
+  for (let f = 0; f < 4; f++) {
+    const finger = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.006, 0.004, 0.055, 5),
+      skinMat,
+    );
+    finger.position.set(-0.018 + f * 0.012, -0.545, 0.02);
+    finger.rotation.x = 0.45;
+    leftArmPivot.add(finger);
+  }
+
+  // 6. Right Arm + Clawed Grip + Bloodstained Nail-Studded Bat
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.26, 0.48, 0.02);
+  torsoPivot.add(rightArmPivot);
+
+  const rightUpperSleeve = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.068, 0.056, 0.25, 10),
+    shawlMat,
+  );
+  rightUpperSleeve.position.y = -0.12;
+  rightUpperSleeve.castShadow = true;
+  rightArmPivot.add(rightUpperSleeve);
+
+  const rightForearmSleeve = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.044, 0.22, 10),
+    dressMat,
+  );
+  rightForearmSleeve.position.y = -0.34;
+  rightArmPivot.add(rightForearmSleeve);
+
+  const rightWrist = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.026, 0.022, 0.06, 8),
+    skinMat,
+  );
+  rightWrist.position.y = -0.46;
+  rightArmPivot.add(rightWrist);
+
+  const rightPalm = new THREE.Mesh(
+    new THREE.BoxGeometry(0.052, 0.058, 0.036),
+    skinMat,
+  );
+  rightPalm.position.set(0, -0.5, 0.015);
+  rightArmPivot.add(rightPalm);
+
+  const batMesh = new THREE.Group();
+  batMesh.position.set(0, -0.49, 0.05);
+  batMesh.rotation.x = Math.PI * 0.42;
+
+  const batProfile = [
+    new THREE.Vector2(0.028, 0.0),
+    new THREE.Vector2(0.018, 0.03),
+    new THREE.Vector2(0.021, 0.24),
+    new THREE.Vector2(0.042, 0.56),
+    new THREE.Vector2(0.046, 0.72),
+    new THREE.Vector2(0.025, 0.75),
+    new THREE.Vector2(0.0, 0.76),
+  ];
+  const batBody = new THREE.Mesh(
+    new THREE.LatheGeometry(batProfile, 12),
+    batWoodMat,
+  );
   batBody.castShadow = true;
   batMesh.add(batBody);
 
-  // Nails sticking out of bat tip
-  for (let i = 0; i < 4; i++) {
+  // Dried bloodstain band near bat head
+  const bloodTip = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.047, 0.042, 0.16, 12),
+    bloodWoodMat,
+  );
+  bloodTip.position.y = 0.64;
+  batMesh.add(bloodTip);
+
+  // Nails sticking out of bat barrel
+  for (let i = 0; i < 5; i++) {
     const nail = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.005, 0.002, 0.08, 5),
+      new THREE.CylinderGeometry(0.005, 0.002, 0.085, 5),
       steelNailMat,
     );
+    const angle = (i * Math.PI * 2) / 5;
     nail.position.set(
-      Math.cos((i * Math.PI) / 2) * 0.04,
-      0.56 + i * 0.03,
-      Math.sin((i * Math.PI) / 2) * 0.04,
+      Math.cos(angle) * 0.045,
+      0.55 + i * 0.032,
+      Math.sin(angle) * 0.045,
     );
     nail.rotation.z = Math.PI / 2;
-    nail.rotation.y = (i * Math.PI) / 2;
+    nail.rotation.y = angle;
     batMesh.add(nail);
   }
   rightArmPivot.add(batMesh);

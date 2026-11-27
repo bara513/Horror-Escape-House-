@@ -822,7 +822,7 @@ export class HorrorSceneManager {
         this.grannyRig.root.position.set(g.x, g.y, g.z);
         this.grannyRig.root.rotation.x = 0;
         this.grannyRig.root.rotation.y = g.yaw + Math.PI;
-        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 4.0;
+        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.95;
         this.grannyRig.headPivot.rotation.x = Math.sin(elapsed * 32) * 0.14;
         this.grannyRig.headPivot.rotation.z = Math.cos(elapsed * 26) * 0.18;
         this.grannyRig.leftArmPivot.rotation.x = -1.35 + Math.sin(elapsed * 22) * 0.25;
@@ -841,7 +841,7 @@ export class HorrorSceneManager {
         this.grannyRig.root.position.set(g.x, g.y, g.z);
         this.grannyRig.root.rotation.x = 0;
         this.grannyRig.root.rotation.y = g.yaw + Math.PI;
-        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.8;
+        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.65;
         this.grannyRig.headPivot.rotation.x = 0.18;
         this.grannyRig.headPivot.rotation.z = Math.sin(elapsed * 3) * 0.08;
         this.grannyRig.leftArmPivot.rotation.x = -0.35;
@@ -874,11 +874,11 @@ export class HorrorSceneManager {
           this.grannyRig.leftArmPivot.rotation.x = -0.3;
           this.grannyRig.rightArmPivot.rotation.x = 0.25;
           this.grannyRig.torsoPivot.rotation.z = 0;
-          (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.1;
+          (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.05;
         } else {
           this.grannyRig.root.position.set(g.x, g.y, g.z);
           this.grannyRig.root.rotation.x = 0;
-          (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.6;
+          (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.28;
           const swing = Math.sin(g.walkPhase) * 0.38;
           this.grannyRig.leftArmPivot.rotation.x = swing;
           if (g.state === 'attack_windup') {
