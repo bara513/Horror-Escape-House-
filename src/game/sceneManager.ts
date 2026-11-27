@@ -5,8 +5,13 @@ import {
   buildBearTrapMesh,
   buildInteriorDoorMesh,
   buildManorFurniture,
+  type MissionPropRigs,
 } from './furnitureModels';
-import { STATIC_COLLIDERS, WALL_HEIGHT } from './houseLayout';
+import {
+  CEILING_TOP_Y,
+  FLOOR_HEIGHT,
+  STATIC_COLLIDERS,
+} from './houseLayout';
 import {
   buildFrontExitDoorGroup,
   buildGrannyModel,
@@ -46,6 +51,13 @@ interface ParticleSlot {
 
 const PARTICLE_POOL_SIZE = 72;
 
+function computeAdaptiveFov(aspect: number): number {
+  if (aspect < 0.65) return 84;   // Tall portrait phone (e.g. 9:19.5)
+  if (aspect < 1.0) return 78;    // Portrait tablet / square-tall
+  if (aspect > 2.0) return 68;    // Ultrawide desktop (21:9+)
+  return 72;                      // Standard desktop & landscape mobile
+}
+
 export class HorrorSceneManager {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -82,6 +94,7 @@ export class HorrorSceneManager {
   private flashlightTarget = new THREE.Object3D();
   private fireLight: THREE.PointLight;
   private emberMesh: THREE.Mesh;
+  private missionRigs: MissionPropRigs;
 
   // Pooled Particle Ring Buffer
   private particleMesh: THREE.InstancedMesh;
@@ -152,15 +165,20 @@ export class HorrorSceneManager {
     this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
-    // 3. Scene, Fog & Camera
+    // 3. Scene, Fog & Adaptive Camera
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x090b10);
-    this.scene.fog = new THREE.FogExp2(0x090b10, 0.068);
+    this.scene.fog = new THREE.FogExp2(0x090b10, 0.062);
 
     const aspect =
       (container.clientWidth || window.innerWidth) /
       Math.max(1, container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(72, aspect, 0.1, 55);
+    this.camera = new THREE.PerspectiveCamera(
+      computeAdaptiveFov(aspect),
+      aspect,
+      0.1,
+      58,
+    );
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
@@ -169,12 +187,12 @@ export class HorrorSceneManager {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // 5. Warm / Cool Lighting Rig + Player Flashlight
-    const hemi = new THREE.HemisphereLight(0x3a4d6e, 0x1e1610, 0.85);
+    // 5. Warm / Cool Lighting Rig (4 PointLights + SpotLight + Directional + Hemisphere)
+    const hemi = new THREE.HemisphereLight(0x3a4d6e, 0x1e1610, 0.88);
     this.scene.add(hemi);
 
     const moonKey = new THREE.DirectionalLight(0x9fb8df, 0.72);
-    moonKey.position.set(8, 16, 10);
+    moonKey.position.set(8, 18, 10);
     if (!this.isSoftwareGl) {
       moonKey.castShadow = true;
       moonKey.shadow.mapSize.set(1024, 1024);
@@ -187,23 +205,26 @@ export class HorrorSceneManager {
     }
     this.scene.add(moonKey);
 
-    // Warm hallway lantern PointLight
     const hallLantern = new THREE.PointLight(0xffb56b, 1.8, 13, 1.7);
     hallLantern.position.set(0, 3.05, 0);
     this.scene.add(hallLantern);
 
-    const foyerLantern = new THREE.PointLight(0xffaa55, 1.5, 11, 1.7);
+    const foyerLantern = new THREE.PointLight(0xffaa55, 1.45, 11, 1.7);
     foyerLantern.position.set(0, 3.0, 9.2);
     this.scene.add(foyerLantern);
+
+    const upstairsLantern = new THREE.PointLight(0xffb56b, 1.85, 14, 1.7);
+    upstairsLantern.position.set(0, FLOOR_HEIGHT + 3.0, -2.5);
+    this.scene.add(upstairsLantern);
 
     // Player Camera-mounted Flashlight
     this.flashlight = new THREE.SpotLight(
       0xfff1d6,
-      4.5,
-      19,
-      Math.PI / 5.2,
+      4.8,
+      20,
+      Math.PI / 5.0,
       0.55,
-      1.35,
+      1.3,
     );
     this.flashlight.position.set(0, 0, 0);
     this.flashlightTarget.position.set(0, -0.05, -5);
@@ -216,10 +237,11 @@ export class HorrorSceneManager {
     this.textures = createManorTextures(maxAniso);
     this.buildArchitecture();
 
-    // 7. Furniture, Doors, Traps, Granny & Items
-    const furn = buildManorFurniture(this.scene, this.textures.contactShadowMap);
+    // 7. Furniture, 2nd Floor Slab, Staircase, Doors, Traps, Granny & Items
+    const furn = buildManorFurniture(this.scene, this.textures);
     this.fireLight = furn.fireLight;
     this.emberMesh = furn.emberMesh;
+    this.missionRigs = furn.missionRigs;
 
     this.sim = createSimulation('normal', autostart ? 'playing' : 'title');
     if (autostart) {
@@ -297,7 +319,7 @@ export class HorrorSceneManager {
   }
 
   private buildArchitecture(): void {
-    // Floor
+    // Ground Floor (Floor 0)
     const floorMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.woodFloorMap,
@@ -311,20 +333,20 @@ export class HorrorSceneManager {
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    // Hallway Carpet Runner (offset +0.02 on Y to prevent Z-fighting)
+    // Floor 0 Hallway Carpet Runner
     const carpetMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.carpetMap,
       roughness: 0.92,
       metalness: 0.02,
     });
-    const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 21.5), carpetMat);
+    const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 15.0), carpetMat);
     carpet.rotation.x = -Math.PI / 2;
-    carpet.position.set(0, 0.02, 0.2);
+    carpet.position.set(0, 0.02, 3.6);
     carpet.receiveShadow = true;
     this.scene.add(carpet);
 
-    // Ceiling
+    // Top Roof Ceiling (above Floor 1 at CEILING_TOP_Y)
     const ceilMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.ceilingMap,
@@ -333,10 +355,10 @@ export class HorrorSceneManager {
     });
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(24.4, 24.4), ceilMat);
     ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.y = WALL_HEIGHT;
+    ceiling.position.y = CEILING_TOP_Y;
     this.scene.add(ceiling);
 
-    // Walls from STATIC_COLLIDERS where materialType === 'wall'
+    // Walls from STATIC_COLLIDERS (both Floor 0 and Floor 1)
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.wallpaperMap,
@@ -349,20 +371,19 @@ export class HorrorSceneManager {
     for (const c of STATIC_COLLIDERS) {
       if (c.materialType !== 'wall') continue;
       const sx = c.maxX - c.minX;
+      const sy = c.maxY - c.minY;
       const sz = c.maxZ - c.minZ;
       const cx = (c.minX + c.maxX) * 0.5;
+      const cy = (c.minY + c.maxY) * 0.5;
       const cz = (c.minZ + c.maxZ) * 0.5;
-      const wallMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(sx, c.height, sz),
-        wallMat,
-      );
-      wallMesh.position.set(cx, c.height * 0.5, cz);
+      const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), wallMat);
+      wallMesh.position.set(cx, cy, cz);
       wallMesh.castShadow = true;
       wallMesh.receiveShadow = true;
       this.scene.add(wallMesh);
     }
 
-    // Moonlit outdoor yard beyond the Front Exit Door (never floating in a void!)
+    // Moonlit outdoor yard beyond the Front Exit Door
     const yardMat = new THREE.MeshStandardMaterial({
       color: 0x151e18,
       roughness: 0.96,
@@ -375,7 +396,6 @@ export class HorrorSceneManager {
   }
 
   private rebuildWorldDynamicProps(): void {
-    // Clear old item meshes
     for (const m of this.itemMeshes.values()) {
       this.scene.remove(m);
     }
@@ -384,12 +404,11 @@ export class HorrorSceneManager {
     for (const item of this.sim.items) {
       const m = buildItemModel(item.itemId);
       m.position.set(item.x, item.y, item.z);
-      m.visible = !item.pickedUp;
+      m.visible = !item.pickedUp && item.revealed;
       this.scene.add(m);
       this.itemMeshes.set(item.uid, m);
     }
 
-    // Clear old traps
     for (const t of this.trapMeshes.values()) {
       this.scene.remove(t);
     }
@@ -397,7 +416,7 @@ export class HorrorSceneManager {
 
     for (const tr of this.sim.traps) {
       const m = buildBearTrapMesh();
-      m.position.set(tr.x, 0, tr.z);
+      m.position.set(tr.x, tr.y, tr.z);
       this.scene.add(m);
       this.trapMeshes.set(tr.id, m);
     }
@@ -479,7 +498,9 @@ export class HorrorSceneManager {
   private onResize(): void {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    this.camera.aspect = w / Math.max(1, h);
+    const aspect = w / Math.max(1, h);
+    this.camera.aspect = aspect;
+    this.camera.fov = computeAdaptiveFov(aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }
@@ -633,22 +654,23 @@ export class HorrorSceneManager {
     this.emberMesh.scale.y = 0.42 + Math.sin(elapsed * 12) * 0.06;
 
     if (this.sim.gameState === 'title') {
-      // Live World Camera Tour along Main Hallway
+      // Live World Camera Tour showing Main Hallway & Grand Staircase
       const t = elapsed * 0.24;
       this.camera.position.set(
-        Math.sin(t) * 1.4,
-        1.85 + Math.sin(t * 2) * 0.12,
-        -4.5 + Math.cos(t * 0.7) * 5.2,
+        Math.sin(t) * 1.5,
+        2.1 + Math.sin(t * 2) * 0.15,
+        3.5 + Math.cos(t * 0.7) * 4.5,
       );
-      this.camera.lookAt(0, 1.35, 11.5);
+      this.camera.lookAt(0, 1.85, -7.2);
       this.flashlight.intensity = 0;
 
       // Granny patrols slowly in title background
       this.grannyRig.root.position.set(
         Math.sin(elapsed * 0.55) * 1.6,
         0,
-        4.5 + Math.cos(elapsed * 0.4) * 2.5,
+        -1.5 + Math.cos(elapsed * 0.4) * 1.8,
       );
+      this.grannyRig.root.rotation.x = 0;
       this.grannyRig.root.rotation.y = elapsed * 0.55 + Math.PI;
       this.grannyRig.leftArmPivot.rotation.x = Math.sin(elapsed * 3) * 0.25;
       this.grannyRig.rightArmPivot.rotation.x = -Math.sin(elapsed * 3) * 0.25;
@@ -676,11 +698,15 @@ export class HorrorSceneManager {
           for (const ev of events) {
             this.audio.handleEvent(ev);
             if (ev.type === 'unlock' && ev.x !== undefined && ev.z !== undefined) {
-              this.spawnParticles(ev.x, 1.4, ev.z - 0.3, 18, 3.2);
+              this.spawnParticles(ev.x, (ev.y ?? 0) + 1.4, ev.z - 0.3, 18, 3.2);
             } else if (ev.type === 'drop' && ev.x !== undefined && ev.z !== undefined) {
-              this.spawnParticles(ev.x, 0.25, ev.z, 8, 1.8);
+              this.spawnParticles(ev.x, (ev.y ?? 0) + 0.25, ev.z, 8, 1.8);
             } else if (ev.type === 'trap_snap' && ev.x !== undefined && ev.z !== undefined) {
-              this.spawnParticles(ev.x, 0.15, ev.z, 12, 2.2);
+              this.spawnParticles(ev.x, (ev.y ?? 0) + 0.15, ev.z, 12, 2.2);
+            } else if (ev.type === 'granny_stun' && ev.x !== undefined && ev.z !== undefined) {
+              this.spawnParticles(ev.x, ev.y ?? 1.0, ev.z, 22, 3.0);
+            } else if (ev.type === 'mission_step' && ev.x !== undefined && ev.z !== undefined) {
+              this.spawnParticles(ev.x, (ev.y ?? 0) + 0.8, ev.z, 20, 3.0);
             }
           }
         }
@@ -711,12 +737,13 @@ export class HorrorSceneManager {
 
         const grannyDist = Math.hypot(
           this.sim.player.x - this.sim.granny.x,
+          (this.sim.player.feetY - this.sim.granny.y) * 1.4,
           this.sim.player.z - this.sim.granny.z,
         );
         this.audio.updateProximityHeartbeat(
           grannyDist,
           elapsed,
-          this.sim.dayTransitionTimer <= 0,
+          this.sim.dayTransitionTimer <= 0 && this.sim.granny.state !== 'stunned',
         );
       }
 
@@ -732,20 +759,31 @@ export class HorrorSceneManager {
       this.camera.rotation.x = p.pitch + (Math.random() - 0.5) * shake * 0.08;
       this.flashlight.intensity = p.flashlightOn ? 4.8 : 0;
 
-      // Sync Granny Visual Rig
+      // Sync Granny Visual Rig (3D Elevation + Stunned Knock-Out Pose)
       const g = this.sim.granny;
-      this.grannyRig.root.position.set(g.x, 0, g.z);
       this.grannyRig.root.rotation.y = g.yaw + Math.PI;
-      const swing = Math.sin(g.walkPhase) * 0.38;
-      this.grannyRig.leftArmPivot.rotation.x = swing;
-      if (g.state === 'attack_windup') {
-        this.grannyRig.rightArmPivot.rotation.x = -1.65;
-        this.grannyRig.headPivot.rotation.x = -0.25;
+      if (g.state === 'stunned') {
+        this.grannyRig.root.position.set(g.x, g.y + 0.28, g.z);
+        this.grannyRig.root.rotation.x = Math.PI * 0.48;
+        this.grannyRig.leftArmPivot.rotation.x = -0.3;
+        this.grannyRig.rightArmPivot.rotation.x = 0.25;
+        this.grannyRig.torsoPivot.rotation.z = 0;
+        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.1;
       } else {
-        this.grannyRig.rightArmPivot.rotation.x = -swing * 0.7 - 0.25;
-        this.grannyRig.headPivot.rotation.x = Math.sin(elapsed * 2.2) * 0.08;
+        this.grannyRig.root.position.set(g.x, g.y, g.z);
+        this.grannyRig.root.rotation.x = 0;
+        (this.grannyRig.leftEye.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.6;
+        const swing = Math.sin(g.walkPhase) * 0.38;
+        this.grannyRig.leftArmPivot.rotation.x = swing;
+        if (g.state === 'attack_windup') {
+          this.grannyRig.rightArmPivot.rotation.x = -1.65;
+          this.grannyRig.headPivot.rotation.x = -0.25;
+        } else {
+          this.grannyRig.rightArmPivot.rotation.x = -swing * 0.7 - 0.25;
+          this.grannyRig.headPivot.rotation.x = Math.sin(elapsed * 2.2) * 0.08;
+        }
+        this.grannyRig.torsoPivot.rotation.z = Math.sin(g.walkPhase * 0.5) * 0.05;
       }
-      this.grannyRig.torsoPivot.rotation.z = Math.sin(g.walkPhase * 0.5) * 0.05;
 
       // Sync Doors & Front Exit Locks
       for (const d of this.sim.doors) {
@@ -764,11 +802,34 @@ export class HorrorSceneManager {
         }
       }
 
+      // Sync Mission Prop Animations
+      const mLerp = Math.min(1, dt * 6);
+      if (this.sim.missions.fuseInstalled) {
+        this.missionRigs.breakerLedMat.color.setHex(0x22c55e);
+        this.missionRigs.breakerLedMat.emissive.setHex(0x16a34a);
+        this.missionRigs.breakerLeverPivot.rotation.z += (-0.55 - this.missionRigs.breakerLeverPivot.rotation.z) * mLerp;
+      } else {
+        this.missionRigs.breakerLedMat.color.setHex(0xff2e2e);
+        this.missionRigs.breakerLedMat.emissive.setHex(0xff2222);
+        this.missionRigs.breakerLeverPivot.rotation.z = 0.65;
+      }
+      const targetSafeRot = this.sim.missions.safeOpened ? -1.75 : 0;
+      this.missionRigs.safeDoorPivot.rotation.y += (targetSafeRot - this.missionRigs.safeDoorPivot.rotation.y) * mLerp;
+
+      const targetCrateRot = this.sim.missions.crateOpened ? -1.45 : 0;
+      this.missionRigs.crateLidPivot.rotation.z += (targetCrateRot - this.missionRigs.crateLidPivot.rotation.z) * mLerp;
+
+      this.missionRigs.clockPendulumPivot.rotation.z = this.sim.missions.clockFixed
+        ? Math.sin(elapsed * 3.5) * 0.22
+        : 0.12;
+      const targetDrawerX = this.sim.missions.clockFixed ? 0.56 : 0.2;
+      this.missionRigs.clockDrawerGroup.position.x += (targetDrawerX - this.missionRigs.clockDrawerGroup.position.x) * mLerp;
+
       // Sync World Items
       for (const it of this.sim.items) {
         const m = this.itemMeshes.get(it.uid);
         if (m) {
-          m.visible = !it.pickedUp;
+          m.visible = !it.pickedUp && it.revealed;
           m.position.set(it.x, it.y + Math.sin(elapsed * 2.2) * 0.015, it.z);
           m.rotation.y = elapsed * 0.7;
         }

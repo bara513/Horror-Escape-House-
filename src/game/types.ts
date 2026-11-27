@@ -7,9 +7,19 @@ export type ItemId =
   | 'wire_cutters'
   | 'padlock_key'
   | 'master_key'
-  | 'decoy_vase';
+  | 'decoy_vase'
+  | 'fuse'
+  | 'crowbar'
+  | 'clock_cog'
+  | 'stun_bow';
 
 export type LockId = 'plank' | 'wire' | 'padlock' | 'master';
+
+export type MissionTargetId =
+  | 'breaker_box'
+  | 'electronic_safe'
+  | 'nailed_crate'
+  | 'grandfather_clock';
 
 export type GrannyBehaviorState =
   | 'patrol'
@@ -23,13 +33,20 @@ export interface Vec2 {
   z: number;
 }
 
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface AABB {
   id: string;
   minX: number;
   maxX: number;
+  minY: number;
+  maxY: number;
   minZ: number;
   maxZ: number;
-  height: number;
   materialType: 'wall' | 'wood' | 'stone' | 'metal' | 'furniture';
   blocksSight: boolean;
 }
@@ -37,13 +54,15 @@ export interface AABB {
 export interface DoorDef {
   id: string;
   labelAr: string;
+  floor: 0 | 1;
   x: number;
+  y: number;
   z: number;
-  axis: 'x' | 'z'; // 'x' means door spans along X (wall runs E-W), 'z' means spans along Z (wall runs N-S)
+  axis: 'x' | 'z';
   width: number;
   hingeSign: 1 | -1;
   isOpen: boolean;
-  openProgress: number; // 0 = closed, 1 = open (90 deg)
+  openProgress: number;
   isFrontExit?: boolean;
 }
 
@@ -51,9 +70,12 @@ export interface HidingSpotDef {
   id: string;
   type: 'closet' | 'bed';
   labelAr: string;
+  floor: 0 | 1;
   x: number;
+  y: number;
   z: number;
   exitX: number;
+  exitY: number;
   exitZ: number;
   lookYaw: number;
 }
@@ -67,11 +89,31 @@ export interface WorldItem {
   y: number;
   z: number;
   pickedUp: boolean;
+  revealed: boolean; // false when hidden inside safe/crate/clock until unlocked
+}
+
+export interface MissionInteractableDef {
+  id: MissionTargetId;
+  nameAr: string;
+  floor: 0 | 1;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface MissionProgress {
+  fuseInstalled: boolean;
+  safeOpened: boolean;
+  crateOpened: boolean;
+  clockFixed: boolean;
+  grannyStunCount: number;
 }
 
 export interface BearTrap {
   id: string;
+  floor: 0 | 1;
   x: number;
+  y: number;
   z: number;
   triggered: boolean;
   cooldown: number;
@@ -79,6 +121,7 @@ export interface BearTrap {
 
 export interface NoiseEvent {
   x: number;
+  y: number;
   z: number;
   radius: number;
   age: number;
@@ -97,15 +140,16 @@ export interface DifficultyConfig {
 }
 
 export interface LockStatus {
-  plank: boolean;   // true = still locked
-  wire: boolean;    // true = still locked
-  padlock: boolean; // true = still locked
-  master: boolean;  // true = still locked
+  plank: boolean;
+  wire: boolean;
+  padlock: boolean;
+  master: boolean;
 }
 
 export interface PlayerState {
   x: number;
-  y: number;
+  feetY: number;
+  y: number; // camera eye world Y
   z: number;
   yaw: number;
   pitch: number;
@@ -114,22 +158,26 @@ export interface PlayerState {
   hiddenSpotId: string | null;
   heldItem: ItemId | null;
   flashlightOn: boolean;
+  bowCooldown: number;
   trappedTimer: number;
   bobPhase: number;
-  noiseLevel: number; // 0..1 instantaneous noise for HUD
+  noiseLevel: number;
 }
 
 export interface GrannyState {
   x: number;
+  y: number;
   z: number;
   yaw: number;
   state: GrannyBehaviorState;
   targetX: number;
+  targetY: number;
   targetZ: number;
   patrolIndex: number;
-  pathQueue: Vec2[];
+  pathQueue: Vec3[];
   stateTimer: number;
   windupTimer: number;
+  stunTimer: number;
   walkPhase: number;
   lastAlertTime: number;
   sawPlayerHide: boolean;
@@ -147,6 +195,7 @@ export interface SimulationState {
   player: PlayerState;
   granny: GrannyState;
   locks: LockStatus;
+  missions: MissionProgress;
   doors: DoorDef[];
   items: WorldItem[];
   traps: BearTrap[];
@@ -155,6 +204,12 @@ export interface SimulationState {
   trauma: number;
   bannerMessage: string;
   bannerTimer: number;
+}
+
+export interface MissionStepSummary {
+  id: string;
+  titleAr: string;
+  completed: boolean;
 }
 
 export interface HudSnapshot {
@@ -166,16 +221,23 @@ export interface HudSnapshot {
   outcome: 'none' | 'escaped' | 'caught_final';
   dayTransitionActive: boolean;
   dayTransitionMessage: string;
+  playerFloor: 1 | 2;
   heldItem: ItemId | null;
+  bowReady: boolean;
+  bowCooldown: number;
   isCrouching: boolean;
   isHidden: boolean;
   flashlightOn: boolean;
   trapped: boolean;
   noiseLevel: number;
   grannyAlertState: GrannyBehaviorState;
+  grannyStunSeconds: number;
   grannyDistance: number;
   locks: LockStatus;
   locksUnlockedCount: number;
+  missions: MissionProgress;
+  missionChecklist: MissionStepSummary[];
+  activeMissionHintAr: string;
   interactPrompt: string | null;
   bannerMessage: string | null;
   bestTimeSeconds: number | null;
@@ -193,10 +255,14 @@ export interface SimEvent {
     | 'hide_exit'
     | 'trap_snap'
     | 'granny_alert'
+    | 'granny_stun'
+    | 'bow_shot'
+    | 'mission_step'
     | 'jumpscare'
     | 'escape'
     | 'flashlight';
   x?: number;
+  y?: number;
   z?: number;
   lockId?: LockId;
   itemId?: ItemId;

@@ -13,6 +13,8 @@ export function StatusModals({
   onRestart,
   onTitle,
 }: StatusModalsProps) {
+  const completedMissions = hud.missionChecklist.filter((m) => m.completed).length;
+
   if (hud.gameState === 'paused') {
     return (
       <div
@@ -20,20 +22,22 @@ export function StatusModals({
         style={{ backgroundColor: 'rgba(6, 7, 10, 0.78)' }}
       >
         <div
-          className="w-full max-w-sm rounded-lg border p-6 text-center shadow-[0_18px_50px_rgba(0,0,0,0.9)]"
+          className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-lg border p-5 sm:p-6 text-center shadow-[0_18px_50px_rgba(0,0,0,0.9)]"
           style={{
             backgroundColor: '#16110e',
             borderColor: 'rgba(212, 162, 76, 0.45)',
           }}
         >
-          <h2 className="font-display-horror text-3xl font-bold text-[#f3e9d6] mb-1">
+          <h2 className="font-display-horror text-2xl sm:text-3xl font-bold text-[#f3e9d6] mb-1">
             اللعبة متوقفة
           </h2>
-          <p className="text-xs font-semibold text-[#a99880] mb-6">
-            اليوم {hud.day} من {hud.maxDays} · الأقفال المفتوحة {hud.locksUnlockedCount}/4
+          <p className="text-xs font-semibold text-[#a99880] mb-5">
+            اليوم {hud.day} من {hud.maxDays} · الأقفال{' '}
+            <span dir="ltr">{hud.locksUnlockedCount}/4</span> · المهام{' '}
+            <span dir="ltr">{completedMissions}/5</span>
           </p>
 
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2.5">
             <button
               type="button"
               onClick={onResume}
@@ -88,70 +92,82 @@ export function StatusModals({
         }}
       >
         <div
-          className="w-full max-w-md rounded-lg border p-7 text-center shadow-[0_20px_60px_rgba(0,0,0,0.95)]"
+          className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-lg border p-5 sm:p-7 text-center shadow-[0_20px_60px_rgba(0,0,0,0.95)]"
           style={{
             backgroundColor: '#16110e',
             borderColor: escaped ? '#4ade80' : '#b91c1c',
           }}
         >
           <h2
-            className="font-display-horror text-4xl font-bold mb-2"
+            className="font-display-horror text-3xl sm:text-4xl font-bold mb-2"
             style={{ color: escaped ? '#86efac' : '#f87171' }}
           >
             {escaped ? 'نجحت في الهروب!' : 'انتهت الأيام الخمسة'}
           </h2>
-          <p className="text-sm font-semibold text-[#c7baa3] mb-6">
+          <p className="text-xs sm:text-sm font-semibold text-[#c7baa3] mb-5">
             {escaped
-              ? 'فتحت جميع أقفال الباب الرئيسي وخرجت من بيت الجدة حياً.'
+              ? 'أكملت المهام وفتحت جميع أقفال الباب الرئيسي وخرجت حياً من بيت الجدة.'
               : 'أمسكت بك الجدة للمرة الأخيرة ولم تتمكن من الهروب.'}
           </p>
 
-          {/* 3 Tabular-Nums Stat Tiles */}
-          <div className="grid grid-cols-3 gap-2.5 mb-6">
+          {/* 4 Tabular-Nums Stat Tiles */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-5">
             <div
-              className="p-3 rounded border"
+              className="p-2.5 rounded border"
               style={{
                 backgroundColor: '#1e1713',
                 borderColor: 'rgba(130, 108, 86, 0.35)',
               }}
             >
               <div className="text-[11px] font-bold text-[#a99880]">الأيام</div>
-              <div className="text-xl font-black tabular-nums text-[#f3e9d6]" dir="ltr">
+              <div className="text-lg font-black tabular-nums text-[#f3e9d6]" dir="ltr">
                 {hud.day}/{hud.maxDays}
               </div>
             </div>
             <div
-              className="p-3 rounded border"
+              className="p-2.5 rounded border"
               style={{
                 backgroundColor: '#1e1713',
                 borderColor: 'rgba(130, 108, 86, 0.35)',
               }}
             >
               <div className="text-[11px] font-bold text-[#a99880]">الزمن</div>
-              <div className="text-xl font-black tabular-nums text-[#d9b87c]">
+              <div className="text-lg font-black tabular-nums text-[#d9b87c]">
                 {Math.round(hud.elapsedSeconds)}ث
               </div>
             </div>
             <div
-              className="p-3 rounded border"
+              className="p-2.5 rounded border"
               style={{
                 backgroundColor: '#1e1713',
                 borderColor: 'rgba(130, 108, 86, 0.35)',
               }}
             >
               <div className="text-[11px] font-bold text-[#a99880]">الأقفال</div>
-              <div className="text-xl font-black tabular-nums text-[#f3e9d6]" dir="ltr">
+              <div className="text-lg font-black tabular-nums text-[#f3e9d6]" dir="ltr">
                 {hud.locksUnlockedCount}/4
+              </div>
+            </div>
+            <div
+              className="p-2.5 rounded border"
+              style={{
+                backgroundColor: '#1e1713',
+                borderColor: 'rgba(130, 108, 86, 0.35)',
+              }}
+            >
+              <div className="text-[11px] font-bold text-[#a99880]">المهام</div>
+              <div className="text-lg font-black tabular-nums text-[#86efac]" dir="ltr">
+                {completedMissions}/5
               </div>
             </div>
           </div>
 
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2.5">
             <button
               type="button"
               data-start="true"
               onClick={onRestart}
-              className="w-full py-3 rounded border text-base font-extrabold cursor-pointer"
+              className="w-full py-2.5 sm:py-3 rounded border text-base font-extrabold cursor-pointer"
               style={{
                 backgroundColor: escaped ? '#166534' : '#8a1c1c',
                 borderColor: '#d4a24c',

@@ -110,6 +110,57 @@ export function ItemSvgIcon({
           />
         </svg>
       );
+    case 'fuse':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <rect x="3" y="8" width="4" height="8" rx="1" fill="#d9a441" stroke="#1c1406" strokeWidth="1.4" />
+          <rect x="17" y="8" width="4" height="8" rx="1" fill="#d9a441" stroke="#1c1406" strokeWidth="1.4" />
+          <rect x="7" y="8.5" width="10" height="7" fill="#e2dcd0" stroke="#1c1406" strokeWidth="1.3" />
+          <rect x="10.2" y="8.5" width="3.6" height="7" fill="#fb923c" />
+          <path d="M12 10L10.5 12.2H13L11.5 14.5" stroke="#fff7ed" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'crowbar':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <path
+            d="M4 19L15 8C16.5 6.5 18.8 6.8 19.5 8.5"
+            stroke="#14171c"
+            strokeWidth="4.4"
+            strokeLinecap="round"
+          />
+          <path
+            d="M4 19L15 8C16.5 6.5 18.8 6.8 19.5 8.5"
+            stroke="#64748b"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+          <path d="M7.5 15.5L11.5 11.5" stroke="#b91c1c" strokeWidth="2.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'clock_cog':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="5.5" fill="#d9a441" stroke="#1c1406" strokeWidth="1.6" />
+          <circle cx="12" cy="12" r="2" fill="#1c1406" />
+          <path
+            d="M12 3V5.5M12 18.5V21M3 12H5.5M18.5 12H21M5.6 5.6L7.4 7.4M16.6 16.6L18.4 18.4M18.4 5.6L16.6 7.4M7.4 16.6L5.6 18.4"
+            stroke="#f4c44e"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'stun_bow':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <path d="M4 12H20" stroke="#7c4f2b" strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M13 4C16.5 7 16.5 17 13 20" stroke="#b7c0c9" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M13 4L8 12L13 20" stroke="#e2e8f0" strokeWidth="1" />
+          <path d="M11 12H21" stroke="#22c55e" strokeWidth="1.8" strokeLinecap="round" />
+          <polygon points="21,12 18,10.3 18,13.7" fill="#4ade80" />
+        </svg>
+      );
     case 'decoy_vase':
       return (
         <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">

@@ -1,18 +1,22 @@
 import {
   DIFFICULTY_CONFIGS,
+  FLOOR_HEIGHT,
   FRONT_DOOR_LOCK_NAMES,
   GRANNY_RADIUS,
   GRANNY_SPAWN,
   HIDING_SPOTS,
   ITEM_CATALOG,
+  MISSION_INTERACTABLES,
   NAV_GRAPH,
   PATROL_ROUTE,
   PLAYER_RADIUS,
   PLAYER_SPAWN,
+  STAIR_BOUNDS,
   STATIC_COLLIDERS,
   createInitialDoors,
   createInitialItems,
   createInitialTraps,
+  resolveActorElevation,
 } from './houseLayout';
 import type {
   AABB,
@@ -21,9 +25,12 @@ import type {
   HidingSpotDef,
   HudSnapshot,
   LockId,
+  MissionInteractableDef,
+  MissionStepSummary,
   SimEvent,
   SimulationState,
   Vec2,
+  Vec3,
   WorldItem,
 } from './types';
 
@@ -41,7 +48,6 @@ export interface SimInput {
 const NODE_MAP = new Map(NAV_GRAPH.map((n) => [n.id, n]));
 
 export function getDoorCollider(door: DoorDef): AABB | null {
-  // Only block movement when mostly closed
   if (door.openProgress > 0.45 && !door.isFrontExit) return null;
   const halfW = door.width * 0.5;
   const halfThick = 0.14;
@@ -50,9 +56,10 @@ export function getDoorCollider(door: DoorDef): AABB | null {
       id: door.id,
       minX: door.x - halfThick,
       maxX: door.x + halfThick,
+      minY: door.y,
+      maxY: door.y + 2.6,
       minZ: door.z - halfW,
       maxZ: door.z + halfW,
-      height: 2.6,
       materialType: 'wood',
       blocksSight: door.openProgress < 0.35,
     };
@@ -61,9 +68,10 @@ export function getDoorCollider(door: DoorDef): AABB | null {
     id: door.id,
     minX: door.x - halfW,
     maxX: door.x + halfW,
+    minY: door.y,
+    maxY: door.y + 2.6,
     minZ: door.z - halfThick,
     maxZ: door.z + halfThick,
-    height: 2.6,
     materialType: 'wood',
     blocksSight: door.openProgress < 0.35,
   };
@@ -71,17 +79,21 @@ export function getDoorCollider(door: DoorDef): AABB | null {
 
 export function resolveCircleAABB(
   x: number,
+  feetY: number,
   z: number,
   radius: number,
   colliders: AABB[],
 ): Vec2 {
   let px = x;
   let pz = z;
+  const actorMinY = feetY + 0.35;
+  const actorMaxY = feetY + 1.65;
 
-  // Iterate twice to prevent corner tunneling when wedged between two walls
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < colliders.length; i++) {
       const b = colliders[i];
+      if (actorMaxY <= b.minY || actorMinY >= b.maxY) continue;
+
       const closestX = Math.max(b.minX, Math.min(px, b.maxX));
       const closestZ = Math.max(b.minZ, Math.min(pz, b.maxZ));
       const dx = px - closestX;
@@ -95,7 +107,6 @@ export function resolveCircleAABB(
           px += (dx / dist) * overlap;
           pz += (dz / dist) * overlap;
         } else {
-          // Center inside AABB: push out along shallowest axis
           const penLeft = Math.abs(px - b.minX);
           const penRight = Math.abs(b.maxX - px);
           const penTop = Math.abs(pz - b.minZ);
@@ -113,48 +124,44 @@ export function resolveCircleAABB(
   return { x: px, z: pz };
 }
 
-function segmentIntersectsAABB(
+function segmentIntersectsAABB3D(
   ax: number,
+  ay: number,
   az: number,
   bx: number,
+  by: number,
   bz: number,
   box: AABB,
 ): boolean {
   const dx = bx - ax;
+  const dy = by - ay;
   const dz = bz - az;
   let tmin = 0;
   let tmax = 1;
 
-  if (Math.abs(dx) < 1e-8) {
-    if (ax < box.minX || ax > box.maxX) return false;
-  } else {
-    const invD = 1 / dx;
-    let t1 = (box.minX - ax) * invD;
-    let t2 = (box.maxX - ax) * invD;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    tmin = Math.max(tmin, t1);
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return false;
-  }
+  const axes: Array<[number, number, number, number]> = [
+    [ax, dx, box.minX, box.maxX],
+    [ay, dy, box.minY, box.maxY],
+    [az, dz, box.minZ, box.maxZ],
+  ];
 
-  if (Math.abs(dz) < 1e-8) {
-    if (az < box.minZ || az > box.maxZ) return false;
-  } else {
-    const invD = 1 / dz;
-    let t1 = (box.minZ - az) * invD;
-    let t2 = (box.maxZ - az) * invD;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
+  for (let k = 0; k < 3; k++) {
+    const [orig, dir, bmin, bmax] = axes[k];
+    if (Math.abs(dir) < 1e-8) {
+      if (orig < bmin || orig > bmax) return false;
+    } else {
+      const invD = 1 / dir;
+      let t1 = (bmin - orig) * invD;
+      let t2 = (bmax - orig) * invD;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return false;
     }
-    tmin = Math.max(tmin, t1);
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return false;
   }
 
   return true;
@@ -162,31 +169,51 @@ function segmentIntersectsAABB(
 
 export function hasLineOfSight(
   ax: number,
+  ay: number,
   az: number,
   bx: number,
+  by: number,
   bz: number,
   doors: DoorDef[],
 ): boolean {
+  // Check Floor 1 floor slab occlusion when ray crosses between Floor 0 and Floor 1
+  const slabY = FLOOR_HEIGHT - 0.15;
+  if ((ay < slabY && by > slabY) || (by < slabY && ay > slabY)) {
+    const dy = by - ay;
+    if (Math.abs(dy) > 1e-6) {
+      const t = (slabY - ay) / dy;
+      const ix = ax + (bx - ax) * t;
+      const iz = az + (bz - az) * t;
+      const overStairwell =
+        ix >= STAIR_BOUNDS.minX - 0.15 &&
+        ix <= STAIR_BOUNDS.maxX + 0.15 &&
+        iz >= STAIR_BOUNDS.endZ - 0.15 &&
+        iz <= STAIR_BOUNDS.startZ + 0.15;
+      if (!overStairwell) return false;
+    }
+  }
+
   for (let i = 0; i < STATIC_COLLIDERS.length; i++) {
     const c = STATIC_COLLIDERS[i];
     if (!c.blocksSight) continue;
-    if (segmentIntersectsAABB(ax, az, bx, bz, c)) return false;
+    if (segmentIntersectsAABB3D(ax, ay, az, bx, by, bz, c)) return false;
   }
   for (let i = 0; i < doors.length; i++) {
     const dc = getDoorCollider(doors[i]);
-    if (dc && dc.blocksSight && segmentIntersectsAABB(ax, az, bx, bz, dc)) {
+    if (dc && dc.blocksSight && segmentIntersectsAABB3D(ax, ay, az, bx, by, bz, dc)) {
       return false;
     }
   }
   return true;
 }
 
-export function findNearestNavNode(x: number, z: number): string {
+export function findNearestNavNode(x: number, y: number, z: number): string {
   let bestId = NAV_GRAPH[0].id;
   let bestDist = Infinity;
   for (let i = 0; i < NAV_GRAPH.length; i++) {
     const n = NAV_GRAPH[i];
-    const d = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
+    const dy = (n.y - y) * 1.9;
+    const d = (n.x - x) * (n.x - x) + dy * dy + (n.z - z) * (n.z - z);
     if (d < bestDist) {
       bestDist = d;
       bestId = n.id;
@@ -197,18 +224,19 @@ export function findNearestNavNode(x: number, z: number): string {
 
 export function findPathBetweenPoints(
   fromX: number,
+  fromY: number,
   fromZ: number,
   toX: number,
+  toY: number,
   toZ: number,
-): Vec2[] {
-  const startId = findNearestNavNode(fromX, fromZ);
-  const goalId = findNearestNavNode(toX, toZ);
+): Vec3[] {
+  const startId = findNearestNavNode(fromX, fromY, fromZ);
+  const goalId = findNearestNavNode(toX, toY, toZ);
 
   if (startId === goalId) {
-    return [{ x: toX, z: toZ }];
+    return [{ x: toX, y: toY, z: toZ }];
   }
 
-  // Dijkstra over nav graph
   const dist = new Map<string, number>();
   const prev = new Map<string, string | null>();
   const unvisited = new Set<string>(NAV_GRAPH.map((n) => n.id));
@@ -236,7 +264,11 @@ export function findPathBetweenPoints(
     for (const nbId of currNode.neighbors) {
       if (!unvisited.has(nbId)) continue;
       const nb = NODE_MAP.get(nbId)!;
-      const edgeCost = Math.hypot(nb.x - currNode.x, nb.z - currNode.z);
+      const edgeCost = Math.hypot(
+        nb.x - currNode.x,
+        (nb.y - currNode.y) * 1.2,
+        nb.z - currNode.z,
+      );
       const alt = currD + edgeCost;
       if (alt < (dist.get(nbId) ?? Infinity)) {
         dist.set(nbId, alt);
@@ -253,12 +285,12 @@ export function findPathBetweenPoints(
   }
   nodeIds.reverse();
 
-  const waypoints: Vec2[] = [];
+  const waypoints: Vec3[] = [];
   for (let i = 0; i < nodeIds.length; i++) {
     const n = NODE_MAP.get(nodeIds[i]);
-    if (n) waypoints.push({ x: n.x, z: n.z });
+    if (n) waypoints.push({ x: n.x, y: n.y, z: n.z });
   }
-  waypoints.push({ x: toX, z: toZ });
+  waypoints.push({ x: toX, y: toY, z: toZ });
   return waypoints;
 }
 
@@ -278,7 +310,8 @@ export function createSimulation(
     dayTransitionMessage: '',
     player: {
       x: PLAYER_SPAWN.x,
-      y: 1.65,
+      feetY: PLAYER_SPAWN.y,
+      y: PLAYER_SPAWN.y + 1.65,
       z: PLAYER_SPAWN.z,
       yaw: PLAYER_SPAWN.yaw,
       pitch: 0,
@@ -287,26 +320,32 @@ export function createSimulation(
       hiddenSpotId: null,
       heldItem: null,
       flashlightOn: true,
+      bowCooldown: 0,
       trappedTimer: 0,
       bobPhase: 0,
       noiseLevel: 0,
     },
     granny: {
       x: GRANNY_SPAWN.x,
+      y: GRANNY_SPAWN.y,
       z: GRANNY_SPAWN.z,
       yaw: GRANNY_SPAWN.yaw,
       state: 'patrol',
       targetX: firstPatrolNode.x,
+      targetY: firstPatrolNode.y,
       targetZ: firstPatrolNode.z,
       patrolIndex: 0,
       pathQueue: findPathBetweenPoints(
         GRANNY_SPAWN.x,
+        GRANNY_SPAWN.y,
         GRANNY_SPAWN.z,
         firstPatrolNode.x,
+        firstPatrolNode.y,
         firstPatrolNode.z,
       ),
       stateTimer: 0,
       windupTimer: 0,
+      stunTimer: 0,
       walkPhase: 0,
       lastAlertTime: -10,
       sawPlayerHide: false,
@@ -317,31 +356,39 @@ export function createSimulation(
       padlock: true,
       master: true,
     },
+    missions: {
+      fuseInstalled: false,
+      safeOpened: false,
+      crateOpened: false,
+      clockFixed: false,
+      grannyStunCount: 0,
+    },
     doors: createInitialDoors(),
     items: createInitialItems(),
     traps: createInitialTraps(difficulty),
     recentNoise: null,
     hitstopTimer: 0,
     trauma: 0,
-    bannerMessage: 'ابحث عن الأدوات الأربع لفتح أقفال الباب الرئيسي والهروب',
-    bannerTimer: 4.5,
+    bannerMessage: 'استكشف الطابقين وأنجز المهام السرية لفتح أقفال الباب الرئيسي!',
+    bannerTimer: 5.0,
   };
 }
 
 export function resetDayPositions(sim: SimulationState): void {
   const firstPatrolNode = NODE_MAP.get(PATROL_ROUTE[0])!;
   sim.player.x = PLAYER_SPAWN.x;
+  sim.player.feetY = PLAYER_SPAWN.y;
   sim.player.z = PLAYER_SPAWN.z;
-  sim.player.y = 1.65;
+  sim.player.y = PLAYER_SPAWN.y + 1.65;
   sim.player.yaw = PLAYER_SPAWN.yaw;
   sim.player.pitch = 0;
   sim.player.isCrouching = false;
   sim.player.isHidden = false;
   sim.player.hiddenSpotId = null;
+  sim.player.bowCooldown = 0;
   sim.player.trappedTimer = 0;
   sim.player.noiseLevel = 0;
 
-  // If player was holding an item when caught, drop it safely in the bedroom so progress is fair
   if (sim.player.heldItem) {
     const item = sim.items.find(
       (it) => it.itemId === sim.player.heldItem && it.pickedUp,
@@ -349,27 +396,32 @@ export function resetDayPositions(sim: SimulationState): void {
     if (item) {
       item.pickedUp = false;
       item.x = -7.0;
-      item.y = 0.2;
+      item.y = 0.25;
       item.z = -8.5;
     }
     sim.player.heldItem = null;
   }
 
   sim.granny.x = GRANNY_SPAWN.x;
+  sim.granny.y = GRANNY_SPAWN.y;
   sim.granny.z = GRANNY_SPAWN.z;
   sim.granny.yaw = GRANNY_SPAWN.yaw;
   sim.granny.state = 'patrol';
   sim.granny.patrolIndex = 0;
   sim.granny.targetX = firstPatrolNode.x;
+  sim.granny.targetY = firstPatrolNode.y;
   sim.granny.targetZ = firstPatrolNode.z;
   sim.granny.pathQueue = findPathBetweenPoints(
     GRANNY_SPAWN.x,
+    GRANNY_SPAWN.y,
     GRANNY_SPAWN.z,
     firstPatrolNode.x,
+    firstPatrolNode.y,
     firstPatrolNode.z,
   );
   sim.granny.stateTimer = 0;
   sim.granny.windupTimer = 0;
+  sim.granny.stunTimer = 0;
   sim.granny.sawPlayerHide = false;
   sim.recentNoise = null;
   sim.hitstopTimer = 0;
@@ -378,16 +430,21 @@ export function resetDayPositions(sim: SimulationState): void {
 export function emitNoise(
   sim: SimulationState,
   x: number,
+  y: number,
   z: number,
   radius: number,
   labelAr: string,
 ): void {
   const cfg = DIFFICULTY_CONFIGS[sim.difficulty];
   const effectiveRadius = radius * cfg.hearingMultiplier;
-  sim.recentNoise = { x, z, radius: effectiveRadius, age: 0, labelAr };
+  sim.recentNoise = { x, y, z, radius: effectiveRadius, age: 0, labelAr };
   sim.player.noiseLevel = Math.min(1, Math.max(sim.player.noiseLevel, radius / 18));
 
-  const distToGranny = Math.hypot(sim.granny.x - x, sim.granny.z - z);
+  const distToGranny = Math.hypot(
+    sim.granny.x - x,
+    (sim.granny.y - y) * 1.35,
+    sim.granny.z - z,
+  );
   if (
     distToGranny <= effectiveRadius &&
     sim.granny.state !== 'chase' &&
@@ -396,9 +453,17 @@ export function emitNoise(
   ) {
     sim.granny.state = 'investigate';
     sim.granny.targetX = x;
+    sim.granny.targetY = y;
     sim.granny.targetZ = z;
-    sim.granny.stateTimer = 7.5;
-    sim.granny.pathQueue = findPathBetweenPoints(sim.granny.x, sim.granny.z, x, z);
+    sim.granny.stateTimer = 8.5;
+    sim.granny.pathQueue = findPathBetweenPoints(
+      sim.granny.x,
+      sim.granny.y,
+      sim.granny.z,
+      x,
+      y,
+      z,
+    );
   }
 }
 
@@ -413,6 +478,7 @@ export function countUnlockedLocks(locks: SimulationState['locks']): number {
 
 export type InteractTarget =
   | { kind: 'item'; item: WorldItem; promptAr: string }
+  | { kind: 'mission'; def: MissionInteractableDef; canActivate: boolean; promptAr: string }
   | { kind: 'hide_enter'; spot: HidingSpotDef; promptAr: string }
   | { kind: 'hide_exit'; spot: HidingSpotDef; promptAr: string }
   | { kind: 'door'; door: DoorDef; promptAr: string }
@@ -432,16 +498,15 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
     }
   }
 
-  // Forward ray in XZ plane from player camera
   const dirX = -Math.sin(p.yaw);
   const dirZ = -Math.cos(p.yaw);
 
   let bestScore = Infinity;
   let bestTarget: InteractTarget | null = null;
 
-  // 1. Check Front Exit Door first if close
+  // 1. Check Front Exit Door (Floor 0)
   const frontDoor = sim.doors.find((d) => d.isFrontExit);
-  if (frontDoor) {
+  if (frontDoor && Math.abs(frontDoor.y - p.feetY) < 1.6) {
     const dx = frontDoor.x - p.x;
     const dz = frontDoor.z - p.z;
     const dist = Math.hypot(dx, dz);
@@ -472,17 +537,18 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
     }
   }
 
-  // 2. Check World Items
+  // 2. Check Revealed World Items
   for (let i = 0; i < sim.items.length; i++) {
     const it = sim.items[i];
-    if (it.pickedUp) continue;
+    if (it.pickedUp || !it.revealed) continue;
+    if (Math.abs(it.y - (p.feetY + 0.85)) > 1.8) continue;
     const dx = it.x - p.x;
     const dz = it.z - p.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 2.2) {
+    if (dist < 2.3) {
       const dot = (dx * dirX + dz * dirZ) / Math.max(dist, 0.001);
-      if (dot > 0.45) {
-        const score = dist - dot * 0.6;
+      if (dot > 0.42) {
+        const score = dist - dot * 0.65;
         if (score < bestScore) {
           bestScore = score;
           bestTarget = {
@@ -495,9 +561,64 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
     }
   }
 
-  // 3. Check Hiding Spots
+  // 3. Check Legendary Mission Interactables
+  for (let i = 0; i < MISSION_INTERACTABLES.length; i++) {
+    const def = MISSION_INTERACTABLES[i];
+    if (Math.abs(def.y - (p.feetY + 0.9)) > 1.8) continue;
+
+    // Skip already completed mission targets (once safe/crate/clock unlocked, reveal item directly)
+    if (def.id === 'breaker_box' && sim.missions.fuseInstalled) continue;
+    if (def.id === 'electronic_safe' && sim.missions.safeOpened) continue;
+    if (def.id === 'nailed_crate' && sim.missions.crateOpened) continue;
+    if (def.id === 'grandfather_clock' && sim.missions.clockFixed) continue;
+
+    const dx = def.x - p.x;
+    const dz = def.z - p.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 2.4) {
+      const dot = (dx * dirX + dz * dirZ) / Math.max(dist, 0.001);
+      if (dot > 0.35) {
+        let canActivate = false;
+        let promptAr = def.nameAr;
+
+        if (def.id === 'breaker_box') {
+          canActivate = p.heldItem === 'fuse';
+          promptAr = canActivate
+            ? 'ركّب فيوز الكهرباء في اللوحة'
+            : 'لوحة الكهرباء معطلة — تحتاج: فيوز الكهرباء';
+        } else if (def.id === 'electronic_safe') {
+          canActivate = false;
+          promptAr = 'خزنة مقفلة — أعد الكهرباء من لوحة العلية أولاً';
+        } else if (def.id === 'nailed_crate') {
+          canActivate = p.heldItem === 'crowbar';
+          promptAr = canActivate
+            ? 'اكسر الصندوق بالعتلة الحديدية'
+            : 'صندوق مغلق بالمسامير — تحتاج: العتلة الحديدية';
+        } else if (def.id === 'grandfather_clock') {
+          canActivate = p.heldItem === 'clock_cog';
+          promptAr = canActivate
+            ? 'ركّب ترس الساعة في ساعة الجد'
+            : 'ساعة متوقفة — تحتاج: ترس الساعة';
+        }
+
+        const score = dist - dot * 0.55;
+        if (score < bestScore) {
+          bestScore = score;
+          bestTarget = {
+            kind: 'mission',
+            def,
+            canActivate,
+            promptAr,
+          };
+        }
+      }
+    }
+  }
+
+  // 4. Check Hiding Spots on Same Floor
   for (let i = 0; i < HIDING_SPOTS.length; i++) {
     const spot = HIDING_SPOTS[i];
+    if (Math.abs(spot.y - p.feetY) > 1.6) continue;
     const dx = spot.x - p.x;
     const dz = spot.z - p.z;
     const dist = Math.hypot(dx, dz);
@@ -517,10 +638,11 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
     }
   }
 
-  // 4. Check Interior Doors
+  // 5. Check Interior Doors on Same Floor
   for (let i = 0; i < sim.doors.length; i++) {
     const door = sim.doors[i];
     if (door.isFrontExit) continue;
+    if (Math.abs(door.y - p.feetY) > 1.6) continue;
     const dx = door.x - p.x;
     const dz = door.z - p.z;
     const dist = Math.hypot(dx, dz);
@@ -557,9 +679,16 @@ function getMatchingOrNextLock(sim: SimulationState): {
   return { canUnlock: false, lockId: null };
 }
 
-function setBanner(sim: SimulationState, msg: string, duration = 3.2): void {
+function setBanner(sim: SimulationState, msg: string, duration = 3.6): void {
   sim.bannerMessage = msg;
   sim.bannerTimer = duration;
+}
+
+function revealWorldItem(sim: SimulationState, uid: string): void {
+  const it = sim.items.find((item) => item.uid === uid);
+  if (it) {
+    it.revealed = true;
+  }
 }
 
 export function stepSimulation(
@@ -574,14 +703,12 @@ export function stepSimulation(
     return events;
   }
 
-  // Decay trauma & banners in real dt
   sim.trauma = Math.max(0, sim.trauma - dt * 1.4);
   if (sim.bannerTimer > 0) {
     sim.bannerTimer = Math.max(0, sim.bannerTimer - dt);
     if (sim.bannerTimer === 0) sim.bannerMessage = '';
   }
 
-  // Day transition beat (after being caught)
   if (sim.dayTransitionTimer > 0) {
     sim.dayTransitionTimer = Math.max(0, sim.dayTransitionTimer - dt);
     if (sim.dayTransitionTimer === 0) {
@@ -592,7 +719,6 @@ export function stepSimulation(
     return events;
   }
 
-  // Hitstop freeze
   if (sim.hitstopTimer > 0) {
     sim.hitstopTimer = Math.max(0, sim.hitstopTimer - dt);
     return events;
@@ -602,21 +728,20 @@ export function stepSimulation(
   const cfg = DIFFICULTY_CONFIGS[sim.difficulty];
   const p = sim.player;
 
-  // Decay instantaneous HUD noise meter
   p.noiseLevel = Math.max(0, p.noiseLevel - dt * 1.6);
+  if (p.bowCooldown > 0) {
+    p.bowCooldown = Math.max(0, p.bowCooldown - dt);
+  }
 
-  // Flashlight toggle
   if (input.toggleFlashlightPressed) {
     p.flashlightOn = !p.flashlightOn;
     events.push({ type: 'flashlight' });
   }
 
-  // Crouch toggle
   if (input.toggleCrouchPressed && !p.isHidden) {
     p.isCrouching = !p.isCrouching;
   }
 
-  // Camera look
   p.yaw += input.yawDelta;
   p.pitch = Math.max(-1.35, Math.min(1.35, p.pitch + input.pitchDelta));
 
@@ -628,27 +753,39 @@ export function stepSimulation(
         p.isHidden = false;
         p.hiddenSpotId = null;
         p.x = target.spot.exitX;
+        p.feetY = target.spot.exitY;
         p.z = target.spot.exitZ;
-        p.y = 1.65;
+        p.y = target.spot.exitY + 1.65;
         events.push({ type: 'hide_exit' });
       } else if (target.kind === 'hide_enter') {
         p.isHidden = true;
         p.hiddenSpotId = target.spot.id;
         p.isCrouching = false;
         p.x = target.spot.x;
+        p.feetY = target.spot.y;
         p.z = target.spot.z;
         p.yaw = target.spot.lookYaw;
         p.pitch = 0;
-        p.y = target.spot.type === 'bed' ? 0.52 : 1.45;
-        // Check if Granny currently has direct sight of player entering!
-        const distG = Math.hypot(sim.granny.x - p.x, sim.granny.z - p.z);
+        p.y = target.spot.y + (target.spot.type === 'bed' ? 0.52 : 1.45);
+        const distG = Math.hypot(
+          sim.granny.x - p.x,
+          (sim.granny.y - p.feetY) * 1.5,
+          sim.granny.z - p.z,
+        );
         sim.granny.sawPlayerHide =
           sim.granny.state === 'chase' &&
           distG < cfg.sightRange &&
-          hasLineOfSight(sim.granny.x, sim.granny.z, p.x, p.z, sim.doors);
+          hasLineOfSight(
+            sim.granny.x,
+            sim.granny.y + 1.38,
+            sim.granny.z,
+            p.x,
+            p.y,
+            p.z,
+            sim.doors,
+          );
         events.push({ type: 'hide_enter' });
       } else if (target.kind === 'item') {
-        // Swap if already holding an item
         if (p.heldItem) {
           const prevItem = sim.items.find(
             (it) => it.itemId === p.heldItem && it.pickedUp,
@@ -662,12 +799,71 @@ export function stepSimulation(
         }
         target.item.pickedUp = true;
         p.heldItem = target.item.itemId;
-        setBanner(sim, `التقطت ${target.item.nameAr} — ${target.item.hintAr}`, 3.5);
+        setBanner(sim, `التقطت ${target.item.nameAr} — ${target.item.hintAr}`, 4.0);
         events.push({ type: 'pickup', itemId: target.item.itemId });
+      } else if (target.kind === 'mission') {
+        if (target.def.id === 'breaker_box' && target.canActivate) {
+          sim.missions.fuseInstalled = true;
+          sim.missions.safeOpened = true;
+          p.heldItem = null;
+          revealWorldItem(sim, 'item_master_key');
+          emitNoise(sim, target.def.x, target.def.y, target.def.z, 10.0, 'تشغيل لوحة الكهرباء!');
+          setBanner(
+            sim,
+            'عادت الكهرباء! فُتحت الخزنة الإلكترونية في جناح الجدة بالطابق الثاني!',
+            4.5,
+          );
+          events.push({
+            type: 'mission_step',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else if (target.def.id === 'nailed_crate' && target.canActivate) {
+          sim.missions.crateOpened = true;
+          p.heldItem = null;
+          revealWorldItem(sim, 'item_wire_cutters');
+          emitNoise(sim, target.def.x, target.def.y, target.def.z, 13.5, 'كسر الصندوق الخشبي!');
+          setBanner(
+            sim,
+            'فتحت الصندوق المغلق! التقط قاطع الأسلاك من داخله!',
+            4.2,
+          );
+          events.push({
+            type: 'mission_step',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else if (target.def.id === 'grandfather_clock' && target.canActivate) {
+          sim.missions.clockFixed = true;
+          p.heldItem = null;
+          revealWorldItem(sim, 'item_padlock_key');
+          emitNoise(sim, target.def.x, target.def.y, target.def.z, 15.0, 'رنين ساعة الجد!');
+          setBanner(
+            sim,
+            'دارت عقارب الساعة وانفتح الدرج السري! التقط مفتاح القفل النحاسي!',
+            4.5,
+          );
+          events.push({
+            type: 'mission_step',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else {
+          setBanner(sim, target.promptAr, 3.2);
+          events.push({ type: 'lock_rattle' });
+        }
       } else if (target.kind === 'door') {
         target.door.isOpen = !target.door.isOpen;
-        emitNoise(sim, target.door.x, target.door.z, 7.5, 'صرير باب');
-        events.push({ type: 'door', x: target.door.x, z: target.door.z });
+        emitNoise(sim, target.door.x, target.door.y, target.door.z, 7.5, 'صرير باب');
+        events.push({
+          type: 'door',
+          x: target.door.x,
+          y: target.door.y,
+          z: target.door.z,
+        });
       } else if (target.kind === 'front_exit') {
         if (countUnlockedLocks(sim.locks) === 4) {
           target.door.isOpen = true;
@@ -678,10 +874,9 @@ export function stepSimulation(
           return events;
         } else if (target.nextLock) {
           sim.locks[target.nextLock] = false;
-          // Consume single-use tool or keep? Classic Granny: padlock key / master key used on door, tools stay usable or drop cleanly. Let's consume the lock item so HUD slot clears nicely!
           p.heldItem = null;
           const remaining = 4 - countUnlockedLocks(sim.locks);
-          emitNoise(sim, target.door.x, target.door.z, 12.0, 'صوت فك قفل!');
+          emitNoise(sim, target.door.x, target.door.y, target.door.z, 12.0, 'صوت فك قفل!');
           setBanner(
             sim,
             remaining === 0
@@ -689,48 +884,118 @@ export function stepSimulation(
               : `تم فك ${FRONT_DOOR_LOCK_NAMES[target.nextLock].nameAr}! متبقي ${remaining} أقفال`,
             4.0,
           );
-          events.push({ type: 'unlock', lockId: target.nextLock, x: target.door.x, z: target.door.z });
+          events.push({
+            type: 'unlock',
+            lockId: target.nextLock,
+            x: target.door.x,
+            y: target.door.y,
+            z: target.door.z,
+          });
         } else {
-          emitNoise(sim, target.door.x, target.door.z, 6.0, 'طرق على الباب المقفل');
-          setBanner(sim, 'الباب مقفل! ابحث عن الأداة المناسبة في غرف المنزل', 3.0);
+          emitNoise(sim, target.door.x, target.door.y, target.door.z, 6.0, 'طرق على الباب المقفل');
+          setBanner(sim, 'الباب مقفل! أكمل المهام واجمع الأدوات الأربع لفتحه', 3.4);
           events.push({ type: 'lock_rattle' });
         }
       }
     }
   }
 
-  // Drop item [G]
+  // Drop or Fire Stun Bow [KeyG]
   if (input.dropPressed && p.heldItem && !p.isHidden) {
-    const heldId = p.heldItem;
-    const item = sim.items.find((it) => it.itemId === heldId && it.pickedUp);
-    if (item) {
-      const fwdX = -Math.sin(p.yaw);
-      const fwdZ = -Math.cos(p.yaw);
-      const dropPos = resolveCircleAABB(
-        p.x + fwdX * 0.9,
-        p.z + fwdZ * 0.9,
-        0.2,
-        STATIC_COLLIDERS,
-      );
-      item.pickedUp = false;
-      item.x = dropPos.x;
-      item.y = 0.16;
-      item.z = dropPos.z;
-      p.heldItem = null;
-      const noiseRadius = heldId === 'decoy_vase' ? 22.0 : 16.0;
-      emitNoise(
-        sim,
-        dropPos.x,
-        dropPos.z,
-        noiseRadius,
-        `سقوط ${ITEM_CATALOG[heldId].nameAr}`,
-      );
-      setBanner(sim, `ألقيت ${ITEM_CATALOG[heldId].nameAr} — صوت عالٍ قد يجذب الجدة!`, 2.8);
-      events.push({ type: 'drop', itemId: heldId, x: dropPos.x, z: dropPos.z });
+    if (p.heldItem === 'stun_bow') {
+      if (p.bowCooldown > 0) {
+        setBanner(
+          sim,
+          `قوس التخدير قيد التلقيم (${Math.ceil(p.bowCooldown)} ث)`,
+          2.0,
+        );
+      } else {
+        p.bowCooldown = 12.0;
+        events.push({ type: 'bow_shot', x: p.x, y: p.y, z: p.z });
+        emitNoise(sim, p.x, p.feetY, p.z, 11.0, 'إطلاق سهم تخدير');
+
+        // 3D ray check against Granny
+        const g = sim.granny;
+        const cosPitch = Math.cos(p.pitch);
+        const rayX = -Math.sin(p.yaw) * cosPitch;
+        const rayY = Math.sin(p.pitch);
+        const rayZ = -Math.cos(p.yaw) * cosPitch;
+
+        const tx = g.x - p.x;
+        const ty = g.y + 1.15 - p.y;
+        const tz = g.z - p.z;
+        const dist = Math.hypot(tx, ty, tz);
+
+        const dot = dist > 0.001 ? (tx * rayX + ty * rayY + tz * rayZ) / dist : 1;
+        const hitOpen =
+          dist < 17.5 &&
+          dot > 0.85 &&
+          g.state !== 'stunned' &&
+          hasLineOfSight(p.x, p.y, p.z, g.x, g.y + 1.15, g.z, sim.doors);
+
+        if (hitOpen) {
+          g.state = 'stunned';
+          g.stunTimer = 22.0;
+          g.windupTimer = 0;
+          g.pathQueue = [];
+          sim.missions.grannyStunCount += 1;
+          sim.hitstopTimer = 0.05;
+          sim.trauma = 0.22;
+          setBanner(
+            sim,
+            'إصابة مباشرة! الجدة فاقدة للوعي لمدة ٢٢ ثانية!',
+            4.2,
+          );
+          events.push({ type: 'granny_stun', x: g.x, y: g.y + 1.0, z: g.z });
+        } else {
+          setBanner(sim, 'أطلقت السهم ولم يصب الجدة — جاري إعادة التلقيم', 2.8);
+        }
+      }
+    } else {
+      const heldId = p.heldItem;
+      const item = sim.items.find((it) => it.itemId === heldId && it.pickedUp);
+      if (item) {
+        const fwdX = -Math.sin(p.yaw);
+        const fwdZ = -Math.cos(p.yaw);
+        const dropPos = resolveCircleAABB(
+          p.x + fwdX * 0.9,
+          p.feetY,
+          p.z + fwdZ * 0.9,
+          0.2,
+          STATIC_COLLIDERS,
+        );
+        const dropY = resolveActorElevation(dropPos.x, dropPos.z, p.feetY);
+        item.pickedUp = false;
+        item.x = dropPos.x;
+        item.y = dropY + 0.16;
+        item.z = dropPos.z;
+        p.heldItem = null;
+        const noiseRadius = heldId === 'decoy_vase' ? 24.0 : 16.0;
+        emitNoise(
+          sim,
+          dropPos.x,
+          dropY,
+          dropPos.z,
+          noiseRadius,
+          `سقوط ${ITEM_CATALOG[heldId].nameAr}`,
+        );
+        setBanner(
+          sim,
+          `ألقيت ${ITEM_CATALOG[heldId].nameAr} — صوت عالٍ قد يجذب الجدة!`,
+          2.8,
+        );
+        events.push({
+          type: 'drop',
+          itemId: heldId,
+          x: dropPos.x,
+          y: dropY,
+          z: dropPos.z,
+        });
+      }
     }
   }
 
-  // Build active colliders (static + closed doors)
+  // Active colliders (static + closed doors)
   const activeColliders: AABB[] = [...STATIC_COLLIDERS];
   for (let i = 0; i < sim.doors.length; i++) {
     const d = sim.doors[i];
@@ -749,7 +1014,7 @@ export function stepSimulation(
     }
   }
 
-  // Player Movement
+  // Player Movement + Staircase Elevation
   if (p.trappedTimer > 0) {
     p.trappedTimer = Math.max(0, p.trappedTimer - dt);
     sim.trauma = Math.max(sim.trauma, 0.25);
@@ -766,9 +1031,10 @@ export function stepSimulation(
     if (len > 0.01) {
       moveX /= len;
       moveZ /= len;
-      const speed = p.isCrouching ? 2.1 : 3.9;
+      const speed = p.isCrouching ? 2.15 : 4.05;
       const nextPos = resolveCircleAABB(
         p.x + moveX * speed * dt,
+        p.feetY,
         p.z + moveZ * speed * dt,
         PLAYER_RADIUS,
         activeColliders,
@@ -776,6 +1042,7 @@ export function stepSimulation(
       const movedDist = Math.hypot(nextPos.x - p.x, nextPos.z - p.z);
       p.x = nextPos.x;
       p.z = nextPos.z;
+      p.feetY = resolveActorElevation(p.x, p.z, p.feetY);
 
       const prevPhase = Math.floor(p.bobPhase / Math.PI);
       p.bobPhase += movedDist * (p.isCrouching ? 1.8 : 2.5);
@@ -783,20 +1050,18 @@ export function stepSimulation(
       if (nextPhase !== prevPhase) {
         events.push({ type: 'footstep' });
         if (!p.isCrouching) {
-          emitNoise(sim, p.x, p.z, 5.2, 'خطوات');
+          emitNoise(sim, p.x, p.feetY, p.z, 5.4, 'خطوات');
         }
       }
     }
 
-    // Smooth crouch eye height
-    const targetEyeY = p.isCrouching ? 1.0 : 1.65;
-    p.y += (targetEyeY - p.y) * Math.min(1, dt * 10);
+    const targetEyeY = p.feetY + (p.isCrouching ? 1.0 : 1.65);
+    p.y += (targetEyeY - p.y) * Math.min(1, dt * 12);
 
-    // Check Bear Traps
     if (!p.isCrouching) {
       for (let i = 0; i < sim.traps.length; i++) {
         const tr = sim.traps[i];
-        if (!tr.triggered) {
+        if (!tr.triggered && Math.abs(p.feetY - tr.y) < 1.0) {
           const d = Math.hypot(p.x - tr.x, p.z - tr.z);
           if (d < 0.65) {
             tr.triggered = true;
@@ -804,22 +1069,20 @@ export function stepSimulation(
             p.trappedTimer = 1.9;
             sim.hitstopTimer = 0.05;
             sim.trauma = 0.65;
-            emitNoise(sim, tr.x, tr.z, 24.0, 'مصيدة دب!');
+            emitNoise(sim, tr.x, tr.y, tr.z, 24.0, 'مصيدة دب!');
             setBanner(sim, 'وقعت في مصيدة الدب! الجدة سمعت الصوت!', 3.0);
-            events.push({ type: 'trap_snap', x: tr.x, z: tr.z });
+            events.push({ type: 'trap_snap', x: tr.x, y: tr.y, z: tr.z });
           }
         }
       }
     }
   }
 
-  // Age recent noise
   if (sim.recentNoise) {
     sim.recentNoise.age += dt;
     if (sim.recentNoise.age > 4.0) sim.recentNoise = null;
   }
 
-  // Granny AI Update
   stepGrannyAI(sim, dt, activeColliders, events);
 
   return events;
@@ -835,10 +1098,30 @@ function stepGrannyAI(
   const p = sim.player;
   const cfg = DIFFICULTY_CONFIGS[sim.difficulty];
 
-  // Day-based speed escalation (+5% per day after day 1)
-  const dayMult = 1 + (sim.day - 1) * 0.055;
+  if (g.state === 'stunned') {
+    g.stunTimer = Math.max(0, g.stunTimer - dt);
+    if (g.stunTimer === 0) {
+      g.state = 'patrol';
+      const nextNode = NODE_MAP.get(PATROL_ROUTE[g.patrolIndex])!;
+      g.pathQueue = findPathBetweenPoints(
+        g.x,
+        g.y,
+        g.z,
+        nextNode.x,
+        nextNode.y,
+        nextNode.z,
+      );
+      setBanner(sim, 'استعادت الجدة وعيها! احذر!', 3.0);
+    }
+    return;
+  }
 
-  const distToPlayer = Math.hypot(p.x - g.x, p.z - g.z);
+  const dayMult = 1 + (sim.day - 1) * 0.055;
+  const distToPlayer = Math.hypot(
+    p.x - g.x,
+    (p.feetY - g.y) * 1.4,
+    p.z - g.z,
+  );
   const canSeePlayer = checkGrannySight(sim);
 
   if (canSeePlayer) {
@@ -850,17 +1133,20 @@ function stepGrannyAI(
       }
     }
     g.targetX = p.x;
+    g.targetY = p.feetY;
     g.targetZ = p.z;
-    g.stateTimer = 4.5; // memory persistence after losing sight
+    g.stateTimer = 5.0;
   }
 
   if (g.state === 'attack_windup') {
     g.windupTimer -= dt;
-    // Face player during windup
     g.yaw = Math.atan2(-(p.x - g.x), -(p.z - g.z));
     if (g.windupTimer <= 0) {
-      if (distToPlayer < 1.95 && (!p.isHidden || g.sawPlayerHide)) {
-        // Player Caught!
+      if (
+        distToPlayer < 2.0 &&
+        Math.abs(p.feetY - g.y) < 1.8 &&
+        (!p.isHidden || g.sawPlayerHide)
+      ) {
         sim.hitstopTimer = 0.07;
         sim.trauma = 0.95;
         events.push({ type: 'jumpscare' });
@@ -875,7 +1161,6 @@ function stepGrannyAI(
         }
         return;
       } else {
-        // Player dodged out of reach!
         g.state = 'chase';
         g.stateTimer = 3.0;
       }
@@ -884,24 +1169,41 @@ function stepGrannyAI(
   }
 
   if (g.state === 'chase') {
-    if (distToPlayer < 1.55 && (!p.isHidden || g.sawPlayerHide)) {
+    if (
+      distToPlayer < 1.55 &&
+      Math.abs(p.feetY - g.y) < 1.6 &&
+      (!p.isHidden || g.sawPlayerHide)
+    ) {
       g.state = 'attack_windup';
       g.windupTimer = 0.36;
       return;
     }
 
-    if (canSeePlayer) {
-      // Direct steer when line of sight is open
-      g.pathQueue = [{ x: p.x, z: p.z }];
+    if (canSeePlayer && Math.abs(p.feetY - g.y) < 1.2) {
+      g.pathQueue = [{ x: p.x, y: p.feetY, z: p.z }];
     } else {
       g.stateTimer -= dt;
       if (g.pathQueue.length === 0) {
-        g.pathQueue = findPathBetweenPoints(g.x, g.z, g.targetX, g.targetZ);
+        g.pathQueue = findPathBetweenPoints(
+          g.x,
+          g.y,
+          g.z,
+          g.targetX,
+          g.targetY,
+          g.targetZ,
+        );
       }
       if (g.stateTimer <= 0) {
         g.state = 'patrol';
         const nextNode = NODE_MAP.get(PATROL_ROUTE[g.patrolIndex])!;
-        g.pathQueue = findPathBetweenPoints(g.x, g.z, nextNode.x, nextNode.z);
+        g.pathQueue = findPathBetweenPoints(
+          g.x,
+          g.y,
+          g.z,
+          nextNode.x,
+          nextNode.y,
+          nextNode.z,
+        );
       }
     }
   } else if (g.state === 'investigate') {
@@ -909,36 +1211,49 @@ function stepGrannyAI(
     if (g.pathQueue.length === 0 || g.stateTimer <= 0) {
       g.state = 'patrol';
       const nextNode = NODE_MAP.get(PATROL_ROUTE[g.patrolIndex])!;
-      g.pathQueue = findPathBetweenPoints(g.x, g.z, nextNode.x, nextNode.z);
+      g.pathQueue = findPathBetweenPoints(
+        g.x,
+        g.y,
+        g.z,
+        nextNode.x,
+        nextNode.y,
+        nextNode.z,
+      );
     }
   } else if (g.state === 'patrol') {
     if (g.pathQueue.length === 0) {
       g.patrolIndex = (g.patrolIndex + 1) % PATROL_ROUTE.length;
       const nextNode = NODE_MAP.get(PATROL_ROUTE[g.patrolIndex])!;
-      g.pathQueue = findPathBetweenPoints(g.x, g.z, nextNode.x, nextNode.z);
+      g.pathQueue = findPathBetweenPoints(
+        g.x,
+        g.y,
+        g.z,
+        nextNode.x,
+        nextNode.y,
+        nextNode.z,
+      );
     }
   }
 
-  // Granny automatically opens interior doors she approaches
   for (let i = 0; i < sim.doors.length; i++) {
     const d = sim.doors[i];
     if (d.isFrontExit || d.isOpen) continue;
-    if (Math.hypot(d.x - g.x, d.z - g.z) < 1.6) {
+    if (Math.abs(d.y - g.y) < 1.6 && Math.hypot(d.x - g.x, d.z - g.z) < 1.6) {
       d.isOpen = true;
-      events.push({ type: 'door', x: d.x, z: d.z });
+      events.push({ type: 'door', x: d.x, y: d.y, z: d.z });
     }
   }
 
-  // Advance along pathQueue
   if (g.pathQueue.length > 0) {
     const wp = g.pathQueue[0];
     const dx = wp.x - g.x;
+    const dy = wp.y - g.y;
     const dz = wp.z - g.z;
-    const dist = Math.hypot(dx, dz);
+    const distXZ = Math.hypot(dx, dz);
 
-    if (dist < 0.45) {
+    if (distXZ < 0.48 && Math.abs(dy) < 1.35) {
       g.pathQueue.shift();
-    } else {
+    } else if (distXZ > 0.001) {
       const speed =
         (g.state === 'chase'
           ? cfg.grannyChaseSpeed
@@ -946,21 +1261,20 @@ function stepGrannyAI(
             ? cfg.grannyPatrolSpeed * 1.18
             : cfg.grannyPatrolSpeed) * dayMult;
 
-      const nx = dx / dist;
-      const nz = dz / dist;
+      const nx = dx / distXZ;
+      const nz = dz / distXZ;
       const desiredYaw = Math.atan2(-nx, -nz);
-      // Smooth turn
       let diff = desiredYaw - g.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       g.yaw += diff * Math.min(1, dt * 7);
 
-      // Ignore interior doors in Granny's collider list since she opens them
       const grannyCols = activeColliders.filter(
         (c) => !c.id.startsWith('door_') || c.id === 'door_front_exit',
       );
       const nextPos = resolveCircleAABB(
         g.x + nx * speed * dt,
+        g.y,
         g.z + nz * speed * dt,
         GRANNY_RADIUS,
         grannyCols,
@@ -968,12 +1282,14 @@ function stepGrannyAI(
       const moved = Math.hypot(nextPos.x - g.x, nextPos.z - g.z);
       g.x = nextPos.x;
       g.z = nextPos.z;
+      g.y = resolveActorElevation(g.x, g.z, g.y);
       g.walkPhase += moved * 3.2;
 
-      // Unstick if blocked by corner
       if (moved < speed * dt * 0.15 && g.pathQueue.length > 1) {
         g.pathQueue.shift();
       }
+    } else {
+      g.pathQueue.shift();
     }
   }
 }
@@ -985,26 +1301,110 @@ function checkGrannySight(sim: SimulationState): boolean {
 
   const cfg = DIFFICULTY_CONFIGS[sim.difficulty];
   const dx = p.x - g.x;
+  const dy = (p.feetY + 1.1) - (g.y + 1.35);
   const dz = p.z - g.z;
-  const dist = Math.hypot(dx, dz);
+  const dist = Math.hypot(dx, dy, dz);
   if (dist > cfg.sightRange) return false;
-  if (dist < 1.35) return hasLineOfSight(g.x, g.z, p.x, p.z, sim.doors);
 
-  const dirX = -Math.sin(g.yaw);
-  const dirZ = -Math.cos(g.yaw);
-  const dot = (dx * dirX + dz * dirZ) / dist;
-  if (dot < cfg.sightFovCos) return false;
+  const eyeAx = g.x;
+  const eyeAy = g.y + 1.38;
+  const eyeAz = g.z;
+  const eyeBx = p.x;
+  const eyeBy = p.y;
+  const eyeBz = p.z;
 
-  return hasLineOfSight(g.x, g.z, p.x, p.z, sim.doors);
+  if (dist < 1.35) {
+    return hasLineOfSight(eyeAx, eyeAy, eyeAz, eyeBx, eyeBy, eyeBz, sim.doors);
+  }
+
+  const distXZ = Math.hypot(dx, dz);
+  if (distXZ > 0.01) {
+    const dirX = -Math.sin(g.yaw);
+    const dirZ = -Math.cos(g.yaw);
+    const dot = (dx * dirX + dz * dirZ) / distXZ;
+    if (dot < cfg.sightFovCos) return false;
+  }
+
+  return hasLineOfSight(eyeAx, eyeAy, eyeAz, eyeBx, eyeBy, eyeBz, sim.doors);
+}
+
+export function buildMissionChecklist(sim: SimulationState): MissionStepSummary[] {
+  const locksUnlocked = countUnlockedLocks(sim.locks);
+  return [
+    {
+      id: 'power',
+      titleAr: 'ركّب الفيوز في لوحة الكهرباء بالعلية (الطابق ٢)',
+      completed: sim.missions.fuseInstalled,
+    },
+    {
+      id: 'safe',
+      titleAr: 'احصل على المفتاح الرئيسي من الخزنة (جناح الجدة - الطابق ٢)',
+      completed:
+        sim.missions.safeOpened &&
+        (sim.player.heldItem === 'master_key' ||
+          !sim.locks.master ||
+          sim.items.find((i) => i.uid === 'item_master_key')?.pickedUp === true),
+    },
+    {
+      id: 'crate',
+      titleAr: 'اكسر الصندوق المغلق بالعتلة في المكتبة السرية (الطابق ٢)',
+      completed: sim.missions.crateOpened,
+    },
+    {
+      id: 'clock',
+      titleAr: 'أصلح ساعة الجد بالترس في الرواق الأرضي',
+      completed: sim.missions.clockFixed,
+    },
+    {
+      id: 'escape',
+      titleAr: 'افتح أقفال الباب الرئيسي الأربعة واهرب',
+      completed: locksUnlocked === 4 && sim.outcome === 'escaped',
+    },
+  ];
+}
+
+function getActiveMissionHint(sim: SimulationState): string {
+  const held = sim.player.heldItem;
+  if (held === 'fuse' && !sim.missions.fuseInstalled) {
+    return 'اصعد إلى العلية بالطابق ٢ وركّب الفيوز في لوحة الكهرباء';
+  }
+  if (held === 'crowbar' && !sim.missions.crateOpened) {
+    return 'اصعد إلى المكتبة السرية بالطابق ٢ واكسر الصندوق بالعتلة';
+  }
+  if (held === 'clock_cog' && !sim.missions.clockFixed) {
+    return 'انزل إلى ساعة الجد في الرواق الأرضي وركّب الترس';
+  }
+  if (
+    held === 'hammer' ||
+    held === 'wire_cutters' ||
+    held === 'padlock_key' ||
+    held === 'master_key'
+  ) {
+    return `معك ${ITEM_CATALOG[held].nameAr} — توجه إلى الباب الرئيسي بالطابق ١`;
+  }
+  if (countUnlockedLocks(sim.locks) === 4) {
+    return 'تم فتح جميع الأقفال! افتح الباب الرئيسي الآن!';
+  }
+  if (!sim.missions.fuseInstalled) {
+    return 'المهمة: ابحث عن فيوز الكهرباء ثم اصعد للعلية بالطابق ٢';
+  }
+  if (!sim.missions.crateOpened) {
+    return 'المهمة: ابحث عن العتلة الحديدية لفتح صندوق المكتبة بالطابق ٢';
+  }
+  if (!sim.missions.clockFixed) {
+    return 'المهمة: ابحث عن ترس الساعة في الطابق ٢ لإصلاح ساعة الجد';
+  }
+  return 'أحضر الأدوات الأربع لفتح أقفال الباب الرئيسي للهروب';
 }
 
 export function getHudSnapshot(
   sim: SimulationState,
   bestTimeSeconds: number | null,
 ): HudSnapshot {
-  const interact = sim.gameState === 'playing' && sim.dayTransitionTimer <= 0
-    ? findInteractTarget(sim)
-    : null;
+  const interact =
+    sim.gameState === 'playing' && sim.dayTransitionTimer <= 0
+      ? findInteractTarget(sim)
+      : null;
 
   return {
     gameState: sim.gameState,
@@ -1015,16 +1415,27 @@ export function getHudSnapshot(
     outcome: sim.outcome,
     dayTransitionActive: sim.dayTransitionTimer > 0,
     dayTransitionMessage: sim.dayTransitionMessage,
+    playerFloor: sim.player.feetY >= FLOOR_HEIGHT * 0.5 ? 2 : 1,
     heldItem: sim.player.heldItem,
+    bowReady: sim.player.heldItem === 'stun_bow' && sim.player.bowCooldown <= 0,
+    bowCooldown: sim.player.bowCooldown,
     isCrouching: sim.player.isCrouching,
     isHidden: sim.player.isHidden,
     flashlightOn: sim.player.flashlightOn,
     trapped: sim.player.trappedTimer > 0,
     noiseLevel: sim.player.noiseLevel,
     grannyAlertState: sim.granny.state,
-    grannyDistance: Math.hypot(sim.player.x - sim.granny.x, sim.player.z - sim.granny.z),
+    grannyStunSeconds: Math.ceil(sim.granny.stunTimer),
+    grannyDistance: Math.hypot(
+      sim.player.x - sim.granny.x,
+      (sim.player.feetY - sim.granny.y) * 1.4,
+      sim.player.z - sim.granny.z,
+    ),
     locks: { ...sim.locks },
     locksUnlockedCount: countUnlockedLocks(sim.locks),
+    missions: { ...sim.missions },
+    missionChecklist: buildMissionChecklist(sim),
+    activeMissionHintAr: getActiveMissionHint(sim),
     interactPrompt: interact ? interact.promptAr : null,
     bannerMessage: sim.bannerTimer > 0 ? sim.bannerMessage : null,
     bestTimeSeconds,

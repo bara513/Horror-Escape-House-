@@ -103,6 +103,15 @@ export class HorrorAudioEngine {
       case 'granny_alert':
         this.playGrannyAlert();
         break;
+      case 'granny_stun':
+        this.playGrannyStun();
+        break;
+      case 'bow_shot':
+        this.playBowShot();
+        break;
+      case 'mission_step':
+        this.playMissionStep();
+        break;
       case 'jumpscare':
         this.playJumpscare();
         break;
@@ -323,6 +332,59 @@ export class HorrorAudioEngine {
       g.connect(this.ctx.destination);
       osc.start(t + i * 0.11);
       osc.stop(t + i * 0.11 + 0.52);
+    });
+  }
+
+  private playBowShot(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(620, t);
+    osc.frequency.exponentialRampToValueAtTime(140, t + 0.14);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.16);
+  }
+
+  private playGrannyStun(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.playThump(75, 0.22, 0.25);
+    [420, 280, 175].forEach((freq, i) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t + i * 0.08);
+      g.gain.setValueAtTime(0.14, t + i * 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.08 + 0.28);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t + i * 0.08);
+      osc.stop(t + i * 0.08 + 0.3);
+    });
+  }
+
+  private playMissionStep(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [330, 440, 659.25].forEach((freq, i) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t + i * 0.075);
+      g.gain.setValueAtTime(0.14, t + i * 0.075);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.075 + 0.32);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t + i * 0.075);
+      osc.stop(t + i * 0.075 + 0.34);
     });
   }
 

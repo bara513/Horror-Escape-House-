@@ -4,6 +4,8 @@ import type { ItemId } from '../game/types';
 interface MobileControlsProps {
   interactPrompt: string | null;
   heldItem: ItemId | null;
+  bowReady: boolean;
+  bowCooldown: number;
   isCrouching: boolean;
   isHidden: boolean;
   flashlightOn: boolean;
@@ -11,11 +13,13 @@ interface MobileControlsProps {
   onAction: (code: string) => void;
 }
 
-const JOYSTICK_MAX_RADIUS = 40;
+const JOYSTICK_MAX_RADIUS = 38;
 
 export function MobileControls({
   interactPrompt,
   heldItem,
+  bowReady,
+  bowCooldown,
   isCrouching,
   isHidden,
   flashlightOn,
@@ -55,9 +59,11 @@ export function MobileControls({
     onVirtualMove(0, 0);
   };
 
+  const isHoldingBow = heldItem === 'stun_bow';
+
   return (
     <div
-      className="fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-5 pt-2 pointer-events-none select-none"
+      className="fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-3 sm:px-5 pb-3 sm:pb-5 pt-1 pointer-events-none select-none"
       dir="ltr"
     >
       {/* Left Thumb: Smooth Analog Virtual Joystick */}
@@ -86,21 +92,19 @@ export function MobileControls({
           if (pointerIdRef.current !== e.pointerId) return;
           resetStick();
         }}
-        className="relative w-28 h-28 rounded-full border-2 flex items-center justify-center pointer-events-auto touch-none"
+        className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-2 flex items-center justify-center pointer-events-auto touch-none"
         style={{
           backgroundColor: 'rgba(15, 12, 10, 0.72)',
           borderColor: 'rgba(212, 162, 76, 0.45)',
         }}
       >
-        {/* Subtle cardinal direction indicators */}
-        <span className="absolute top-1.5 text-[10px] text-[#9b8a74]">▲</span>
-        <span className="absolute bottom-1.5 text-[10px] text-[#9b8a74]">▼</span>
-        <span className="absolute left-2 text-[10px] text-[#9b8a74]">◀</span>
-        <span className="absolute right-2 text-[10px] text-[#9b8a74]">▶</span>
+        <span className="absolute top-1 text-[9px] text-[#9b8a74]">▲</span>
+        <span className="absolute bottom-1 text-[9px] text-[#9b8a74]">▼</span>
+        <span className="absolute left-1.5 text-[9px] text-[#9b8a74]">◀</span>
+        <span className="absolute right-1.5 text-[9px] text-[#9b8a74]">▶</span>
 
-        {/* Draggable Thumb Knob */}
         <div
-          className="w-12 h-12 rounded-full border-2 shadow-[0_4px_12px_rgba(0,0,0,0.8)]"
+          className="w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 shadow-[0_4px_12px_rgba(0,0,0,0.8)]"
           style={{
             backgroundColor: 'rgba(138, 28, 28, 0.92)',
             borderColor: '#e5c17b',
@@ -110,25 +114,36 @@ export function MobileControls({
       </div>
 
       {/* Right Thumb: Arabic Touch Action Cluster */}
-      <div className="flex flex-col items-end gap-2.5 pointer-events-auto touch-none" dir="rtl">
-        {/* Top Row: Flashlight & Drop */}
-        <div className="flex items-center gap-2">
+      <div className="flex flex-col items-end gap-2 pointer-events-auto touch-none" dir="rtl">
+        {/* Top Row: Flashlight & Drop / Stun Bow Fire */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {heldItem && (
             <button
               type="button"
+              data-testid="mobile-secondary-btn"
               onClick={(e) => {
                 e.stopPropagation();
                 e.currentTarget.blur();
                 onAction('KeyG');
               }}
-              className="px-3.5 py-2.5 rounded-lg border text-xs font-extrabold cursor-pointer active:scale-95"
+              className="px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-lg border text-[11px] sm:text-xs font-extrabold cursor-pointer active:scale-95"
               style={{
-                backgroundColor: 'rgba(28, 21, 17, 0.9)',
-                borderColor: 'rgba(212, 162, 76, 0.55)',
+                backgroundColor: isHoldingBow
+                  ? bowReady
+                    ? 'rgba(22, 101, 52, 0.92)'
+                    : 'rgba(40, 32, 24, 0.88)'
+                  : 'rgba(28, 21, 17, 0.9)',
+                borderColor: isHoldingBow && bowReady
+                  ? '#4ade80'
+                  : 'rgba(212, 162, 76, 0.55)',
                 color: '#f3e9d6',
               }}
             >
-              إلقاء الأداة
+              {isHoldingBow
+                ? bowReady
+                  ? 'إطلاق السهم'
+                  : `تلقيم (${Math.ceil(bowCooldown)}ث)`
+                : 'إلقاء الأداة'}
             </button>
           )}
 
@@ -139,7 +154,7 @@ export function MobileControls({
               e.currentTarget.blur();
               onAction('KeyF');
             }}
-            className="px-3.5 py-2.5 rounded-lg border text-xs font-extrabold cursor-pointer active:scale-95"
+            className="px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-lg border text-[11px] sm:text-xs font-extrabold cursor-pointer active:scale-95"
             style={{
               backgroundColor: flashlightOn
                 ? 'rgba(146, 98, 22, 0.88)'
@@ -155,7 +170,7 @@ export function MobileControls({
         </div>
 
         {/* Bottom Row: Crouch & Primary Interact */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           {!isHidden && (
             <button
               type="button"
@@ -164,7 +179,7 @@ export function MobileControls({
                 e.currentTarget.blur();
                 onAction('KeyC');
               }}
-              className="px-4 py-3.5 rounded-xl border text-sm font-extrabold cursor-pointer active:scale-95"
+              className="px-3.5 py-2.5 sm:px-4 sm:py-3.5 rounded-xl border text-xs sm:text-sm font-extrabold cursor-pointer active:scale-95"
               style={{
                 backgroundColor: isCrouching
                   ? 'rgba(38, 68, 42, 0.92)'
@@ -187,7 +202,7 @@ export function MobileControls({
               e.currentTarget.blur();
               onAction('KeyE');
             }}
-            className="px-6 py-4 rounded-xl border-2 text-base font-black cursor-pointer active:scale-95 shadow-[0_6px_18px_rgba(0,0,0,0.85)]"
+            className="px-5 py-3 sm:px-6 sm:py-4 rounded-xl border-2 text-sm sm:text-base font-black cursor-pointer active:scale-95 shadow-[0_6px_18px_rgba(0,0,0,0.85)]"
             style={{
               backgroundColor: interactPrompt || isHidden
                 ? '#9e1c1c'

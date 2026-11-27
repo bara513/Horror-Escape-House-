@@ -337,6 +337,115 @@ export function buildItemModel(itemId: ItemId): THREE.Group {
     const bit = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.018, 0.065), goldMat);
     bit.position.set(0.16, 0.035, 0.032);
     g.add(bit);
+  } else if (itemId === 'fuse') {
+    const ceramic = new THREE.MeshStandardMaterial({
+      color: 0xd6cfc2,
+      roughness: 0.45,
+      metalness: 0.1,
+    });
+    const glowCore = new THREE.MeshStandardMaterial({
+      color: 0xff9f1c,
+      emissive: 0xff6b00,
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+    });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.24, 12), ceramic);
+    body.rotation.z = Math.PI / 2;
+    body.position.y = 0.055;
+    g.add(body);
+    for (const sx of [-0.13, 0.13]) {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.06, 12), brassMat);
+      cap.rotation.z = Math.PI / 2;
+      cap.position.set(sx, 0.055, 0);
+      g.add(cap);
+    }
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.053, 0.053, 0.06, 12), glowCore);
+    band.rotation.z = Math.PI / 2;
+    band.position.y = 0.055;
+    g.add(band);
+  } else if (itemId === 'crowbar') {
+    const ironDark = new THREE.MeshStandardMaterial({
+      color: 0x3b424c,
+      roughness: 0.35,
+      metalness: 0.88,
+    });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.48, 6), ironDark);
+    shaft.rotation.z = Math.PI / 2;
+    shaft.position.set(-0.02, 0.04, 0);
+    g.add(shaft);
+
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.2, 8), redGripMat);
+    grip.rotation.z = Math.PI / 2;
+    grip.position.set(-0.08, 0.04, 0);
+    g.add(grip);
+
+    const hook = new THREE.Mesh(
+      new THREE.TorusGeometry(0.065, 0.017, 6, 12, Math.PI * 0.9),
+      ironDark,
+    );
+    hook.position.set(0.22, 0.04, 0.05);
+    hook.rotation.x = Math.PI / 2;
+    hook.rotation.z = -0.3;
+    g.add(hook);
+
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.012, 0.045), steelMat);
+    tip.position.set(-0.27, 0.04, 0);
+    tip.rotation.z = 0.18;
+    g.add(tip);
+  } else if (itemId === 'clock_cog') {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.022, 8, 18), goldMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.04;
+    g.add(rim);
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.04, 12), brassMat);
+    hub.position.y = 0.04;
+    g.add(hub);
+
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.026, 0.05), goldMat);
+      tooth.position.set(Math.cos(ang) * 0.132, 0.04, Math.sin(ang) * 0.132);
+      tooth.rotation.y = -ang + Math.PI / 2;
+      g.add(tooth);
+    }
+    for (let s = 0; s < 4; s++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.016, 0.02), brassMat);
+      spoke.position.y = 0.04;
+      spoke.rotation.y = (s / 4) * Math.PI;
+      g.add(spoke);
+    }
+  } else if (itemId === 'stun_bow') {
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.055), woodMat);
+    stock.position.set(0, 0.05, 0);
+    g.add(stock);
+
+    const prod = new THREE.Mesh(
+      new THREE.TorusGeometry(0.18, 0.016, 6, 14, Math.PI * 0.78),
+      steelMat,
+    );
+    prod.rotation.x = Math.PI / 2;
+    prod.rotation.z = -Math.PI * 0.39;
+    prod.position.set(0.04, 0.06, 0);
+    g.add(prod);
+
+    const dartShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.3, 6), steelMat);
+    dartShaft.rotation.z = Math.PI / 2;
+    dartShaft.position.set(0.12, 0.08, 0);
+    g.add(dartShaft);
+
+    const dartTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.02, 0.07, 6),
+      new THREE.MeshStandardMaterial({
+        color: 0x22c55e,
+        emissive: 0x16a34a,
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      }),
+    );
+    dartTip.rotation.z = -Math.PI / 2;
+    dartTip.position.set(0.29, 0.08, 0);
+    g.add(dartTip);
   } else {
     // Decoy Vase via LatheGeometry
     const pts = [

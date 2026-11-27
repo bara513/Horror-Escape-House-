@@ -1,16 +1,39 @@
 import * as THREE from 'three';
+import {
+  FLOOR_HEIGHT,
+  STAIR_BOUNDS,
+  WALL_HEIGHT,
+} from './houseLayout';
 import { createContactShadow } from './models';
 import type { DoorDef } from './types';
 
+export interface MissionPropRigs {
+  breakerLedMat: THREE.MeshStandardMaterial;
+  breakerLeverPivot: THREE.Group;
+  safeDoorPivot: THREE.Group;
+  crateLidPivot: THREE.Group;
+  clockPendulumPivot: THREE.Group;
+  clockDrawerGroup: THREE.Group;
+}
+
+export interface ManorBuildResult {
+  fireLight: THREE.PointLight;
+  emberMesh: THREE.Mesh;
+  missionRigs: MissionPropRigs;
+}
+
 export function buildManorFurniture(
   scene: THREE.Scene,
-  shadowMap: THREE.Texture,
-): {
-  fireLight: THREE.PointLight;
-  trapMeshes: Map<string, THREE.Group>;
-  doorPivots: Map<string, THREE.Group>;
-  emberMesh: THREE.Mesh;
-} {
+  textures: {
+    woodFloorMap: THREE.Texture;
+    woodFloorBump: THREE.Texture;
+    carpetMap: THREE.Texture;
+    ceilingMap: THREE.Texture;
+    contactShadowMap: THREE.Texture;
+  },
+): ManorBuildResult {
+  const shadowMap = textures.contactShadowMap;
+
   const darkWood = new THREE.MeshStandardMaterial({
     color: 0x3b2416,
     roughness: 0.78,
@@ -47,10 +70,167 @@ export function buildManorFurniture(
     metalness: 0.9,
   });
 
-  // Helper: Build multi-part Bed (headboard, posts, frame, mattress, blanket, pillow)
-  function addBed(x: number, z: number, rotY: number) {
+  // =========================================================================
+  // 2ND FLOOR SLAB (y = WALL_HEIGHT..FLOOR_HEIGHT) WITH STAIRWELL CUTOUT
+  // =========================================================================
+  {
+    const slabThickness = FLOOR_HEIGHT - WALL_HEIGHT; // 0.3m
+    const slabCenterY = WALL_HEIGHT + slabThickness * 0.5;
+    const slabMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.woodFloorMap,
+      bumpMap: textures.woodFloorBump,
+      bumpScale: 0.025,
+      roughness: 0.78,
+      metalness: 0.05,
+    });
+    const underMat = new THREE.MeshStandardMaterial({
+      color: 0x261a12,
+      roughness: 0.94,
+      metalness: 0.02,
+    });
+
+    const holeMinX = STAIR_BOUNDS.minX - 0.1; // -1.45
+    const holeMaxX = STAIR_BOUNDS.maxX + 0.1; // 1.45
+    const holeMinZ = STAIR_BOUNDS.endZ - 0.1; // -9.5
+    const holeMaxZ = STAIR_BOUNDS.startZ;     // -4.2
+
+    const slabRects: Array<[number, number, number, number]> = [
+      // West full strip [-12.2, holeMinX] x [-12.2, 12.2]
+      [-12.2, holeMinX, -12.2, 12.2],
+      // East full strip [holeMaxX, 12.2] x [-12.2, 12.2]
+      [holeMaxX, 12.2, -12.2, 12.2],
+      // North landing [holeMinX, holeMaxX] x [-12.2, holeMinZ]
+      [holeMinX, holeMaxX, -12.2, holeMinZ],
+      // South hallway [holeMinX, holeMaxX] x [holeMaxZ, 12.2]
+      [holeMinX, holeMaxX, holeMaxZ, 12.2],
+    ];
+
+    for (const [x0, x1, z0, z1] of slabRects) {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(w, slabThickness, d),
+        [darkWood, darkWood, slabMat, underMat, darkWood, darkWood],
+      );
+      box.position.set((x0 + x1) * 0.5, slabCenterY, (z0 + z1) * 0.5);
+      box.receiveShadow = true;
+      scene.add(box);
+    }
+
+    // Floor 1 Crimson Carpet Runner (South gallery & North landing)
+    const carpetMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.carpetMap,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
+    const carpetF1 = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 14.5), carpetMat);
+    carpetF1.rotation.x = -Math.PI / 2;
+    carpetF1.position.set(0, FLOOR_HEIGHT + 0.02, 3.6);
+    carpetF1.receiveShadow = true;
+    scene.add(carpetF1);
+
+    const carpetLanding = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.0), carpetMat);
+    carpetLanding.rotation.x = -Math.PI / 2;
+    carpetLanding.position.set(0, FLOOR_HEIGHT + 0.02, -10.7);
+    carpetLanding.receiveShadow = true;
+    scene.add(carpetLanding);
+  }
+
+  // =========================================================================
+  // GRAND WOODEN STAIRCASE (z=-4.2, y=0  --->  z=-9.4, y=3.8)
+  // =========================================================================
+  {
+    const stairGroup = new THREE.Group();
+    const steps = 16;
+    const stepW = 2.66;
+    const totalZ = STAIR_BOUNDS.startZ - STAIR_BOUNDS.endZ; // 5.2
+    const stepDepth = totalZ / steps;
+    const stepRise = FLOOR_HEIGHT / steps;
+
+    for (let i = 0; i < steps; i++) {
+      const yTop = (i + 1) * stepRise;
+      const zCenter = STAIR_BOUNDS.startZ - (i + 0.5) * stepDepth;
+      const tread = new THREE.Mesh(
+        new THREE.BoxGeometry(stepW, stepRise + 0.04, stepDepth + 0.04),
+        i % 2 === 0 ? oakWood : darkWood,
+      );
+      tread.position.set(0, yTop - stepRise * 0.5, zCenter);
+      tread.castShadow = true;
+      tread.receiveShadow = true;
+      stairGroup.add(tread);
+
+      // Decorative crimson runner strip up the center of the stairs
+      const stepCarpet = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, 0.02, stepDepth + 0.02),
+        agedCloth,
+      );
+      stepCarpet.position.set(0, yTop + 0.015, zCenter);
+      stairGroup.add(stepCarpet);
+    }
+
+    // Sloped Side Stringers + Handrails
+    const slopeLen = Math.hypot(totalZ, FLOOR_HEIGHT);
+    const slopeAng = Math.atan2(FLOOR_HEIGHT, totalZ);
+    for (const sx of [-1.42, 1.42]) {
+      const sidePanel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 0.55, slopeLen + 0.2),
+        darkWood,
+      );
+      sidePanel.position.set(sx, FLOOR_HEIGHT * 0.5 + 0.15, (STAIR_BOUNDS.startZ + STAIR_BOUNDS.endZ) * 0.5);
+      sidePanel.rotation.x = slopeAng;
+      stairGroup.add(sidePanel);
+
+      const handrail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 0.1, slopeLen + 0.2),
+        oakWood,
+      );
+      handrail.position.set(sx, FLOOR_HEIGHT * 0.5 + 0.95, (STAIR_BOUNDS.startZ + STAIR_BOUNDS.endZ) * 0.5);
+      handrail.rotation.x = slopeAng;
+      stairGroup.add(handrail);
+
+      // Vertical Newel Posts at bottom and top
+      const postBot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.15, 0.16), darkWood);
+      postBot.position.set(sx, 0.575, STAIR_BOUNDS.startZ);
+      stairGroup.add(postBot);
+
+      const postTop = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.15, 0.16), darkWood);
+      postTop.position.set(sx, FLOOR_HEIGHT + 0.575, STAIR_BOUNDS.endZ);
+      stairGroup.add(postTop);
+
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), brassMat);
+      finial.position.set(sx, FLOOR_HEIGHT + 1.2, STAIR_BOUNDS.endZ);
+      stairGroup.add(finial);
+    }
+
+    // Floor 1 Upper Stairwell Safety Balustrade (South & Side Edges at y = FLOOR_HEIGHT)
+    const southRailTop = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.1, 0.14), oakWood);
+    southRailTop.position.set(0, FLOOR_HEIGHT + 1.05, -4.1);
+    stairGroup.add(southRailTop);
+    for (let bx = -1.2; bx <= 1.2; bx += 0.4) {
+      const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.05, 6), darkWood);
+      bal.position.set(bx, FLOOR_HEIGHT + 0.525, -4.1);
+      stairGroup.add(bal);
+    }
+    for (const sx of [-1.42, 1.42]) {
+      const sideTopRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, totalZ + 0.2), oakWood);
+      sideTopRail.position.set(sx, FLOOR_HEIGHT + 1.05, (STAIR_BOUNDS.startZ + STAIR_BOUNDS.endZ) * 0.5);
+      stairGroup.add(sideTopRail);
+      for (let bz = STAIR_BOUNDS.endZ + 0.3; bz <= STAIR_BOUNDS.startZ - 0.3; bz += 0.55) {
+        const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.05, 6), darkWood);
+        bal.position.set(sx, FLOOR_HEIGHT + 0.525, bz);
+        stairGroup.add(bal);
+      }
+    }
+
+    scene.add(stairGroup);
+  }
+
+  // Helper: Multi-part Bed (supports floor y)
+  function addBed(x: number, y: number, z: number, rotY: number) {
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, y, z);
     g.rotation.y = rotY;
     g.add(createContactShadow(shadowMap, 1.3, 0.015));
 
@@ -88,30 +268,10 @@ export function buildManorFurniture(
     scene.add(g);
   }
 
-  // Bedroom Bed & Fuse Room Cot
-  addBed(-10.15, -10.85, 0);
-  addBed(10.7, 10.0, Math.PI / 2);
-
-  // Nightstand in Bedroom
-  {
-    const ns = new THREE.Group();
-    ns.position.set(-6.95, 0, -11.25);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.78), oakWood);
-    body.position.y = 0.38;
-    ns.add(body);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.06, 0.84), darkWood);
-    top.position.y = 0.76;
-    ns.add(top);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), brassMat);
-    knob.position.set(0, 0.52, 0.41);
-    ns.add(knob);
-    scene.add(ns);
-  }
-
-  // Helper: Build Slatted Hiding Closet
-  function addCloset(x: number, z: number, rotY: number) {
+  // Helper: Slatted Hiding Closet (supports floor y)
+  function addCloset(x: number, y: number, z: number, rotY: number) {
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, y, z);
     g.rotation.y = rotY;
     g.add(createContactShadow(shadowMap, 0.95, 0.015));
 
@@ -131,7 +291,6 @@ export function buildManorFurniture(
     crown.position.set(0, 2.16, 0);
     g.add(crown);
 
-    // Slatted front doors (visual peek slats)
     for (const dx of [-0.29, 0.29]) {
       const door = new THREE.Mesh(new THREE.BoxGeometry(0.52, 2.02, 0.06), oakWood);
       door.position.set(dx, 1.02, 0.56);
@@ -145,10 +304,54 @@ export function buildManorFurniture(
     scene.add(g);
   }
 
-  addCloset(-10.9, 2.95, Math.PI / 2);
-  addCloset(10.9, 3.3, -Math.PI / 2);
+  function addBookshelf(x: number, y: number, z: number, rotY: number) {
+    const shelf = new THREE.Group();
+    shelf.position.set(x, y, z);
+    shelf.rotation.y = rotY;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.3, 3.4), darkWood);
+    frame.position.y = 1.15;
+    shelf.add(frame);
+    const bookColors = [0x6b2020, 0x243b2c, 0x3b3220, 0x263147];
+    for (let row = 0; row < 3; row++) {
+      for (let b = 0; b < 6; b++) {
+        const book = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 0.32, 0.14),
+          new THREE.MeshStandardMaterial({
+            color: bookColors[(row + b) % bookColors.length],
+            roughness: 0.85,
+          }),
+        );
+        book.position.set(0.28, 0.52 + row * 0.58, -1.2 + b * 0.44);
+        shelf.add(book);
+      }
+    }
+    scene.add(shelf);
+  }
 
-  // Living Room: Stone Fireplace + Warm Flickering Ember Glow + Sofa + Coffee Table
+  // ================= FLOOR 0 FURNITURE =================
+  addBed(-10.15, 0, -10.85, 0);
+  addBed(10.7, 0, 10.0, Math.PI / 2);
+  addCloset(-10.9, 0, 2.95, Math.PI / 2);
+  addCloset(10.9, 0, 3.3, -Math.PI / 2);
+  addBookshelf(-11.25, 0, 8.0, 0);
+
+  // Nightstand in Bedroom
+  {
+    const ns = new THREE.Group();
+    ns.position.set(-6.95, 0, -11.25);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.78), oakWood);
+    body.position.y = 0.38;
+    ns.add(body);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.06, 0.84), darkWood);
+    top.position.y = 0.76;
+    ns.add(top);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), brassMat);
+    knob.position.set(0, 0.52, 0.41);
+    ns.add(knob);
+    scene.add(ns);
+  }
+
+  // Living Room: Stone Fireplace + Flickering Ember Glow + Sofa + Coffee Table
   const fireplace = new THREE.Group();
   fireplace.position.set(-11.25, 0, 0);
   const hearth = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 2.8), stoneMat);
@@ -216,7 +419,7 @@ export function buildManorFurniture(
     scene.add(ct);
   }
 
-  // Study Desk & Bookshelf
+  // Study Desk
   {
     const desk = new THREE.Group();
     desk.position.set(-8.5, 0, 9.4);
@@ -230,27 +433,6 @@ export function buildManorFurniture(
     rightPed.position.set(0.75, 0.37, 0);
     desk.add(rightPed);
     scene.add(desk);
-
-    const shelf = new THREE.Group();
-    shelf.position.set(-11.25, 0, 8.0);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.3, 3.4), darkWood);
-    frame.position.y = 1.15;
-    shelf.add(frame);
-    const bookColors = [0x6b2020, 0x243b2c, 0x3b3220, 0x263147];
-    for (let row = 0; row < 3; row++) {
-      for (let b = 0; b < 6; b++) {
-        const book = new THREE.Mesh(
-          new THREE.BoxGeometry(0.32, 0.32, 0.14),
-          new THREE.MeshStandardMaterial({
-            color: bookColors[(row + b) % bookColors.length],
-            roughness: 0.85,
-          }),
-        );
-        book.position.set(0.28, 0.52 + row * 0.58, -1.2 + b * 0.44);
-        shelf.add(book);
-      }
-    }
-    scene.add(shelf);
   }
 
   // Kitchen Table & Counter
@@ -312,7 +494,145 @@ export function buildManorFurniture(
     scene.add(wb);
   }
 
-  // Main Hallway: Grandfather Clock + Side Table + Carpet Runner
+  // Hallway Side Table
+  {
+    const hTable = new THREE.Group();
+    hTable.position.set(-2.9, 0, -2.0);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.07, 1.3), oakWood);
+    top.position.y = 0.76;
+    hTable.add(top);
+    const legCol = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.75, 1.0), darkWood);
+    legCol.position.y = 0.375;
+    hTable.add(legCol);
+    scene.add(hTable);
+  }
+
+  // ================= FLOOR 1 FURNITURE =================
+  addCloset(-10.9, FLOOR_HEIGHT, -9.9, Math.PI / 2);
+  addBed(-10.25, FLOOR_HEIGHT, 9.55, 0);
+  addBookshelf(11.2, FLOOR_HEIGHT, -8.5, Math.PI);
+  addCloset(10.9, FLOOR_HEIGHT, 10.8, -Math.PI / 2);
+
+  // Master Suite Vanity Table
+  {
+    const vt = new THREE.Group();
+    vt.position.set(-9.8, FLOOR_HEIGHT, 6.5);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 1.4), oakWood);
+    top.position.y = 0.78;
+    vt.add(top);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.74, 1.25), darkWood);
+    body.position.y = 0.37;
+    vt.add(body);
+    const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, 0.95), brassMat);
+    mirrorFrame.position.set(-0.62, 1.28, 0);
+    vt.add(mirrorFrame);
+    scene.add(vt);
+  }
+
+  // Armory Weapons Workbench
+  {
+    const aw = new THREE.Group();
+    aw.position.set(8.8, FLOOR_HEIGHT, 8.25);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 1.3), oakWood);
+    top.position.y = 0.8;
+    aw.add(top);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.76, 1.1), ironMat);
+    frame.position.y = 0.38;
+    aw.add(frame);
+    scene.add(aw);
+  }
+
+  // ================= 4 LEGENDARY MISSION PROPS =================
+  // 1. Breaker Box (Floor 1 Attic Wall)
+  const breakerLedMat = new THREE.MeshStandardMaterial({
+    color: 0xff2e2e,
+    emissive: 0xff2222,
+    emissiveIntensity: 2.0,
+    roughness: 0.2,
+  });
+  const breakerLeverPivot = new THREE.Group();
+  {
+    const bb = new THREE.Group();
+    bb.position.set(-11.35, FLOOR_HEIGHT + 1.35, -3.7);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.9, 1.1), ironMat);
+    bb.add(box);
+    const warningStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.37, 0.12, 0.95),
+      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4 }),
+    );
+    warningStripe.position.y = 0.34;
+    bb.add(warningStripe);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), breakerLedMat);
+    led.position.set(0.2, 0.28, 0.32);
+    bb.add(led);
+
+    breakerLeverPivot.position.set(0.18, 0, -0.35);
+    const leverRod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.38, 8), brassMat);
+    leverRod.position.set(0.08, 0.15, 0);
+    leverRod.rotation.z = -0.5;
+    breakerLeverPivot.add(leverRod);
+    const leverGrip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, 0.14, 8),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5 }),
+    );
+    leverGrip.position.set(0.18, 0.3, 0);
+    leverGrip.rotation.x = Math.PI / 2;
+    breakerLeverPivot.add(leverGrip);
+    breakerLeverPivot.rotation.z = 0.65; // Down/Off initially
+    bb.add(breakerLeverPivot);
+    scene.add(bb);
+  }
+
+  // 2. Electronic Safe (Floor 1 Master Suite)
+  const safeDoorPivot = new THREE.Group();
+  {
+    const safe = new THREE.Group();
+    safe.position.set(-11.0, FLOOR_HEIGHT, 2.45);
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.3, 1.2), ironMat);
+    shell.position.y = 0.65;
+    safe.add(shell);
+
+    safeDoorPivot.position.set(0.56, 0.65, -0.55);
+    const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 1.1), ironMat);
+    doorMesh.position.set(0, 0, 0.55);
+    safeDoorPivot.add(doorMesh);
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 8, 16), brassMat);
+    wheel.rotation.y = Math.PI / 2;
+    wheel.position.set(0.06, 0, 0.55);
+    safeDoorPivot.add(wheel);
+    safe.add(safeDoorPivot);
+    scene.add(safe);
+  }
+
+  // 3. Nailed Mission Crate (Floor 1 Secret Library)
+  const crateLidPivot = new THREE.Group();
+  {
+    const crate = new THREE.Group();
+    crate.position.set(8.95, FLOOR_HEIGHT, -3.05);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.85, 1.35), oakWood);
+    base.position.y = 0.425;
+    crate.add(base);
+    for (const cy of [0.18, 0.72]) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 1.4), ironMat);
+      band.position.y = cy;
+      crate.add(band);
+    }
+
+    crateLidPivot.position.set(0.68, 0.88, 0);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.1, 1.42), darkWood);
+    lid.position.set(-0.68, 0, 0);
+    crateLidPivot.add(lid);
+    const plankX = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.16), oakWood);
+    plankX.position.set(-0.68, 0.07, 0);
+    plankX.rotation.y = 0.45;
+    crateLidPivot.add(plankX);
+    crate.add(crateLidPivot);
+    scene.add(crate);
+  }
+
+  // 4. Grandfather Clock + Secret Compartment & Pendulum (Floor 0 North Hall)
+  const clockPendulumPivot = new THREE.Group();
+  const clockDrawerGroup = new THREE.Group();
   {
     const clock = new THREE.Group();
     clock.position.set(-2.9, 0, -11.1);
@@ -330,65 +650,40 @@ export function buildManorFurniture(
     crown.rotation.y = Math.PI / 4;
     crown.position.y = 2.4;
     clock.add(crown);
+
+    clockPendulumPivot.position.set(0, 1.4, 0.36);
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.65, 6), brassMat);
+    rod.position.y = -0.32;
+    clockPendulumPivot.add(rod);
+    const bob = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 14), brassMat);
+    bob.rotation.x = Math.PI / 2;
+    bob.position.y = -0.65;
+    clockPendulumPivot.add(bob);
+    clock.add(clockPendulumPivot);
+
+    // Side/Front Secret Compartment Drawer (slides out +X toward keyhole spot)
+    clockDrawerGroup.position.set(0.2, 0.55, 0.1);
+    const drawerBox = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.45), oakWood);
+    clockDrawerGroup.add(drawerBox);
+    const drawerKnob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), brassMat);
+    drawerKnob.position.set(0.29, 0, 0);
+    clockDrawerGroup.add(drawerKnob);
+    clock.add(clockDrawerGroup);
+
     scene.add(clock);
-
-    const hTable = new THREE.Group();
-    hTable.position.set(-2.9, 0, -2.0);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.07, 1.3), oakWood);
-    top.position.y = 0.76;
-    hTable.add(top);
-    const legCol = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.75, 1.0), darkWood);
-    legCol.position.y = 0.375;
-    hTable.add(legCol);
-    scene.add(hTable);
   }
 
-  // Interior Doors (hinged pivots)
-  const doorPivots = new Map<string, THREE.Group>();
-  function buildInteriorDoor(d: DoorDef) {
-    if (d.isFrontExit) return;
-    const frameGroup = new THREE.Group();
-    frameGroup.position.set(d.x, 0, d.z);
-    if (d.axis === 'x') frameGroup.rotation.y = Math.PI / 2;
-
-    // Door header above doorway
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.9, d.width + 0.1), darkWood);
-    lintel.position.set(0, 3.05, 0);
-    frameGroup.add(lintel);
-
-    const pivot = new THREE.Group();
-    pivot.position.set(0, 0, -d.width * 0.5);
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.58, d.width - 0.06), oakWood);
-    slab.position.set(0, 1.29, d.width * 0.5);
-    slab.castShadow = true;
-    pivot.add(slab);
-
-    for (const side of [-0.07, 0.07]) {
-      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), brassMat);
-      knob.position.set(side, 1.1, d.width - 0.22);
-      pivot.add(knob);
-    }
-
-    frameGroup.add(pivot);
-    scene.add(frameGroup);
-    doorPivots.set(d.id, pivot);
-  }
-
-  // Build Bear Trap meshes (pool map populated per difficulty in sceneManager)
-  const trapMeshes = new Map<string, THREE.Group>();
-
-  // Helper exposed for dynamic doors & traps
   return {
     fireLight,
-    trapMeshes,
-    doorPivots,
     emberMesh,
-    buildInteriorDoor,
-  } as unknown as {
-    fireLight: THREE.PointLight;
-    trapMeshes: Map<string, THREE.Group>;
-    doorPivots: Map<string, THREE.Group>;
-    emberMesh: THREE.Mesh;
+    missionRigs: {
+      breakerLedMat,
+      breakerLeverPivot,
+      safeDoorPivot,
+      crateLidPivot,
+      clockPendulumPivot,
+      clockDrawerGroup,
+    },
   };
 }
 
@@ -413,7 +708,7 @@ export function buildInteriorDoorMesh(
   });
 
   const frameGroup = new THREE.Group();
-  frameGroup.position.set(d.x, 0, d.z);
+  frameGroup.position.set(d.x, d.y, d.z);
   if (d.axis === 'x') frameGroup.rotation.y = Math.PI / 2;
 
   const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.92, d.width + 0.1), darkWood);
@@ -427,7 +722,6 @@ export function buildInteriorDoorMesh(
   slab.castShadow = true;
   pivot.add(slab);
 
-  // Raised Victorian door panel trim on both sides
   for (const py of [0.7, 1.75]) {
     const panel = new THREE.Mesh(
       new THREE.BoxGeometry(0.13, 0.72, d.width * 0.58),
