@@ -1,23 +1,46 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { DIFFICULTY_CONFIGS } from '../game/houseLayout';
 import type { Difficulty } from '../game/types';
+import type { PlayerCloudProfile } from '../services/gameCloud';
 
 interface TitleScreenProps {
   difficulty: Difficulty;
   bestTimeSeconds: number | null;
+  profile: PlayerCloudProfile;
+  accountChosen: boolean;
+  authBusy: boolean;
+  authError: string | null;
   onSelectDifficulty: (d: Difficulty) => void;
   onStart: () => void;
+  onGoogleLogin: () => Promise<void>;
+  onContinueGuest: () => void;
+  onSignOut: () => Promise<void>;
+  onOpenShop: () => void;
+  onOpenOnline: () => void;
 }
 
 export function TitleScreen({
   difficulty,
   bestTimeSeconds,
+  profile,
+  accountChosen,
+  authBusy,
+  authError,
   onSelectDifficulty,
   onStart,
+  onGoogleLogin,
+  onContinueGuest,
+  onSignOut,
+  onOpenShop,
+  onOpenOnline,
 }: TitleScreenProps) {
+  const [signingOut, setSigningOut] = useState(false);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') {
+        const tag = (document.activeElement?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'button') return;
         e.preventDefault();
         onStart();
       }
@@ -27,6 +50,12 @@ export function TitleScreen({
   }, [onStart]);
 
   const difficulties: Difficulty[] = ['easy', 'normal', 'hard', 'nightmare'];
+  const effectiveBest =
+    bestTimeSeconds !== null
+      ? bestTimeSeconds
+      : profile.bestTimeSeconds > 0
+        ? profile.bestTimeSeconds
+        : null;
 
   return (
     <div
@@ -37,30 +66,79 @@ export function TitleScreen({
       }}
     >
       <div className="min-h-full flex flex-col justify-between gap-4 p-4 sm:p-6 md:p-10 max-w-6xl mx-auto">
-        {/* Top Safe Space: Best Time Badge if achieved */}
-        <div className="flex justify-between items-start shrink-0">
-          <div>
-            {bestTimeSeconds !== null && (
+        {/* Top Safe Space: Best Time & Active Account Status */}
+        <div className="flex flex-wrap justify-between items-start gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              data-testid="account-status-pill"
+              className="px-3 py-1.5 rounded border text-xs font-bold flex items-center gap-2"
+              style={{
+                backgroundColor: 'rgba(20, 15, 12, 0.88)',
+                borderColor:
+                  profile.mode === 'google'
+                    ? 'rgba(74, 222, 128, 0.45)'
+                    : 'rgba(212, 162, 76, 0.4)',
+                color: '#f3e9d6',
+              }}
+            >
+              <span>
+                {profile.mode === 'google' ? profile.displayName : 'بدون حساب (ضيف)'}
+              </span>
+              <span className="text-[#8d7c68]">·</span>
+              <span className="text-[#f4c44e] tabular-nums">
+                {profile.winsBalance} تختيمة
+              </span>
+              {profile.mode === 'google' ? (
+                <button
+                  type="button"
+                  disabled={signingOut}
+                  onClick={async () => {
+                    setSigningOut(true);
+                    try {
+                      await onSignOut();
+                    } finally {
+                      setSigningOut(false);
+                    }
+                  }}
+                  className="text-[11px] font-extrabold text-[#fca5a5] hover:underline cursor-pointer mr-1"
+                >
+                  خروج
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="top-google-login-btn"
+                  disabled={authBusy}
+                  onClick={onGoogleLogin}
+                  className="text-[11px] font-extrabold text-[#93c5fd] hover:underline cursor-pointer mr-1"
+                >
+                  دخول جوجل
+                </button>
+              )}
+            </div>
+
+            {effectiveBest !== null && (
               <div
-                className="px-3 py-1 rounded border text-xs font-bold tabular-nums tracking-wide"
+                className="px-3 py-1.5 rounded border text-xs font-bold tabular-nums tracking-wide"
                 style={{
                   backgroundColor: 'rgba(20, 15, 12, 0.82)',
                   borderColor: 'rgba(212, 162, 76, 0.45)',
                   color: '#e5c17b',
                 }}
               >
-                أفضل زمن هروب: {bestTimeSeconds} ثانية
+                أفضل زمن هروب: {effectiveBest} ثانية
               </div>
             )}
           </div>
         </div>
 
         {/* Main Focal Cluster (adapts smoothly to short landscape & tall portrait) */}
-        <div className="w-full max-w-lg self-start md:mr-6 my-auto">
-          <div className="mb-3 sm:mb-5">
+        <div className="w-full max-w-xl self-start md:mr-6 my-auto flex flex-col gap-3 sm:gap-4">
+          <div>
             <svg
-              viewBox="0 0 380 128"
-              className="w-60 sm:w-72 md:w-96 max-w-full h-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.9)]"
+              viewBox="0 0 440 128"
+              overflow="visible"
+              className="w-64 sm:w-80 md:w-[420px] max-w-full h-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.9)]"
               role="img"
               aria-label="بيت الجدة"
             >
@@ -90,7 +168,7 @@ export function TitleScreen({
                 strokeDasharray="4 3"
               />
               <text
-                x="252"
+                x="280"
                 y="66"
                 textAnchor="middle"
                 fill="#efe4d2"
@@ -104,63 +182,119 @@ export function TitleScreen({
                 بيت الجدة
               </text>
               <text
-                x="252"
+                x="280"
                 y="98"
                 textAnchor="middle"
                 fill="#c9a567"
                 fontFamily="Cairo, sans-serif"
                 fontWeight="700"
-                fontSize="14.5"
+                fontSize="13.5"
               >
-                ٣ طوابق · مهام سرية · خمسة أيام للهروب
+                ٣ طوابق · مهام سرية · فردي وأونلاين
               </text>
             </svg>
           </div>
 
-          <div className="flex flex-wrap items-end gap-3 sm:gap-5">
-            {/* Difficulty Selector */}
-            <div>
-              <div className="text-[11px] sm:text-xs font-bold text-[#bfb29b] mb-1.5">
-                مستوى الصعوبة
+          {/* Initial Account Choice Bar: Google Sign-In vs Continue Without Account */}
+          {!accountChosen && profile.mode === 'guest' && (
+            <div
+              data-testid="account-choice-box"
+              className="p-3 rounded-lg border flex flex-col gap-2 max-w-md"
+              style={{
+                backgroundColor: 'rgba(18, 13, 11, 0.9)',
+                borderColor: 'rgba(212, 162, 76, 0.45)',
+              }}
+            >
+              <div className="text-xs font-extrabold text-[#e5c17b]">
+                اختر طريقة الدخول لحفظ تختيماتك واللعب أونلاين
               </div>
-              <div className="flex flex-wrap gap-1.5 sm:gap-2">
-                {difficulties.map((d) => {
-                  const active = difficulty === d;
-                  const isNightmare = d === 'nightmare';
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      data-testid={`diff-${d}`}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onSelectDifficulty(d);
-                      }}
-                      className="px-3 sm:px-4 py-1.5 sm:py-2 rounded border text-xs sm:text-sm font-bold transition-colors duration-150 cursor-pointer"
-                      style={{
-                        backgroundColor: active
-                          ? isNightmare
-                            ? 'rgba(102, 16, 48, 0.96)'
-                            : 'rgba(138, 28, 28, 0.92)'
-                          : 'rgba(20, 16, 14, 0.85)',
-                        borderColor: active
-                          ? isNightmare
-                            ? '#f43f5e'
-                            : '#d97757'
-                          : isNightmare
-                            ? 'rgba(190, 18, 60, 0.45)'
-                            : 'rgba(130, 108, 86, 0.35)',
-                        color: active ? '#fff5eb' : isNightmare ? '#fda4af' : '#cfc3ae',
-                      }}
-                    >
-                      {DIFFICULTY_CONFIGS[d].labelAr}
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="google-signin-btn"
+                  disabled={authBusy}
+                  onClick={onGoogleLogin}
+                  className="flex-1 min-w-[165px] px-3.5 py-2 rounded border text-xs sm:text-sm font-extrabold cursor-pointer flex items-center justify-center gap-2"
+                  style={{
+                    backgroundColor: '#1f2937',
+                    borderColor: '#d4a24c',
+                    color: '#fdf6ea',
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                    <path
+                      fill="#EA4335"
+                      d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.3 12 2.3 6.6 2.3 2.3 6.6 2.3 12s4.3 9.7 9.7 9.7c5.6 0 9.3-3.9 9.3-9.5 0-.6-.1-1.1-.2-1.6H12z"
+                    />
+                  </svg>
+                  <span>{authBusy ? 'جاري الاتصال...' : 'تسجيل الدخول بجوجل'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="continue-guest-btn"
+                  onClick={onContinueGuest}
+                  className="flex-1 min-w-[155px] px-3.5 py-2 rounded border text-xs sm:text-sm font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: 'rgba(28, 22, 18, 0.92)',
+                    borderColor: 'rgba(130, 108, 86, 0.5)',
+                    color: '#e7decb',
+                  }}
+                >
+                  المتابعة بدون حساب
+                </button>
               </div>
+              {authError && (
+                <div className="text-[11px] font-bold text-[#fca5a5]">
+                  {authError}
+                </div>
+              )}
             </div>
+          )}
 
-            {/* Primary Start CTA */}
+          {/* Difficulty Selector */}
+          <div>
+            <div className="text-[11px] sm:text-xs font-bold text-[#bfb29b] mb-1.5">
+              مستوى الصعوبة
+            </div>
+            <div className="flex flex-wrap gap-1.5 sm:gap-2">
+              {difficulties.map((d) => {
+                const active = difficulty === d;
+                const isNightmare = d === 'nightmare';
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    data-testid={`diff-${d}`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSelectDifficulty(d);
+                    }}
+                    className="px-3 sm:px-4 py-1.5 sm:py-2 rounded border text-xs sm:text-sm font-bold transition-colors duration-150 cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? isNightmare
+                          ? 'rgba(102, 16, 48, 0.96)'
+                          : 'rgba(138, 28, 28, 0.92)'
+                        : 'rgba(20, 16, 14, 0.85)',
+                      borderColor: active
+                        ? isNightmare
+                          ? '#f43f5e'
+                          : '#d97757'
+                        : isNightmare
+                          ? 'rgba(190, 18, 60, 0.45)'
+                          : 'rgba(130, 108, 86, 0.35)',
+                      color: active ? '#fff5eb' : isNightmare ? '#fda4af' : '#cfc3ae',
+                    }}
+                  >
+                    {DIFFICULTY_CONFIGS[d].labelAr}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Primary Play + Shop + Online Co-op Actions */}
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               data-start="true"
@@ -168,7 +302,7 @@ export function TitleScreen({
                 e.currentTarget.blur();
                 onStart();
               }}
-              className="px-7 sm:px-8 py-2.5 sm:py-3.5 rounded border text-base sm:text-lg font-extrabold tracking-wide transition-transform duration-150 active:scale-95 cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.75)]"
+              className="px-7 sm:px-8 py-2.5 sm:py-3 rounded border text-base sm:text-lg font-extrabold tracking-wide transition-transform duration-150 active:scale-95 cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.75)]"
               style={{
                 backgroundColor: '#8a1c1c',
                 borderColor: '#d4a24c',
@@ -177,12 +311,55 @@ export function TitleScreen({
             >
               ابدأ الهروب
             </button>
+
+            <button
+              type="button"
+              data-testid="open-shop-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenShop();
+              }}
+              className="px-4 sm:px-5 py-2.5 sm:py-3 rounded border text-xs sm:text-sm font-extrabold cursor-pointer flex items-center gap-2"
+              style={{
+                backgroundColor: 'rgba(28, 20, 16, 0.92)',
+                borderColor:
+                  profile.equippedHijab ||
+                  profile.equippedSpeedPerk ||
+                  profile.equippedBackpack ||
+                  profile.equippedSkin !== 'classic'
+                    ? '#4ade80'
+                    : '#d4a24c',
+                color: '#f7eedc',
+              }}
+            >
+              <span>المتجر</span>
+              <span className="text-[11px] font-black text-[#f4c44e]">
+                قدرات وسكنات ({profile.winsBalance})
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-online-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenOnline();
+              }}
+              className="px-4 sm:px-5 py-2.5 sm:py-3 rounded border text-xs sm:text-sm font-extrabold cursor-pointer flex items-center gap-1.5"
+              style={{
+                backgroundColor: 'rgba(20, 26, 36, 0.92)',
+                borderColor: 'rgba(147, 197, 253, 0.55)',
+                color: '#e0f2fe',
+              }}
+            >
+              <span>الأونلاين</span>
+            </button>
           </div>
         </div>
 
         {/* Bottom Safe Margin: Single flat borderless control-hint line */}
         <div className="text-center text-[11px] sm:text-xs md:text-sm font-semibold text-[#c7baa3] shrink-0">
-          اسحب الشاشة للنظر · استكشف القبو السفلي والطابقين · وأنجز المهام السرية للهروب
+          طريقان للهروب: الباب الرئيسي أو سيارة الكراج · اجمع التختيمات لفتح القدرات والسكنات واللعب أونلاين بالمايك
         </div>
       </div>
     </div>

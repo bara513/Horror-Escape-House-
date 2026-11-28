@@ -1,9 +1,11 @@
 import {
   BASEMENT_STAIR_BOUNDS,
   BASEMENT_Y,
+  CAGE_TIMER_SECONDS,
   DIFFICULTY_CONFIGS,
   FLOOR_HEIGHT,
   FRONT_DOOR_LOCK_NAMES,
+  GARAGE_SHUTTER_COLLIDER,
   GRANNY_RADIUS,
   GRANNY_SPAWN,
   HIDING_SPOTS,
@@ -13,11 +15,15 @@ import {
   PATROL_ROUTE,
   PLAYER_RADIUS,
   PLAYER_SPAWN,
+  PRISON_CAGE_GATE_COLLIDER,
+  PRISON_CAGE_RESCUE_EXIT,
+  PRISON_CAGE_SPAWN,
   STAIR_BOUNDS,
   STATIC_COLLIDERS,
   createInitialDoors,
   createInitialItems,
   createInitialTraps,
+  getStairElevationAtZ,
   isOnBasementStairs,
   isOnUpperStairs,
   resolveActorElevation,
@@ -26,11 +32,14 @@ import type {
   AABB,
   Difficulty,
   DoorDef,
+  EscapeRouteId,
   HidingSpotDef,
   HudSnapshot,
+  ItemId,
   LockId,
   MissionInteractableDef,
   MissionStepSummary,
+  PlayerPerks,
   SimEvent,
   SimulationState,
   Vec2,
@@ -46,6 +55,7 @@ export interface SimInput {
   toggleCrouchPressed: boolean;
   interactPressed: boolean;
   dropPressed: boolean;
+  swapPressed?: boolean;
   toggleFlashlightPressed: boolean;
 }
 
@@ -89,17 +99,39 @@ export function getDoorCollider(door: DoorDef): AABB | null {
   };
 }
 
+export function canStandAtPosition(
+  x: number,
+  feetY: number,
+  z: number,
+  radius: number,
+): boolean {
+  if (feetY >= 0.25) return true;
+  if (
+    x >= STAIR_BOUNDS.minX - radius &&
+    x <= STAIR_BOUNDS.maxX + radius &&
+    z >= STAIR_BOUNDS.endZ - radius &&
+    z <= STAIR_BOUNDS.startZ + radius
+  ) {
+    const stairSurfY = getStairElevationAtZ(z);
+    if (stairSurfY - feetY > 0.45) {
+      return stairSurfY - 0.28 >= 1.72;
+    }
+  }
+  return true;
+}
+
 export function resolveCircleAABB(
   x: number,
   feetY: number,
   z: number,
   radius: number,
   colliders: AABB[],
+  actorHeight = 1.65,
 ): Vec2 {
   let px = x;
   let pz = z;
   const actorMinY = feetY + 0.35;
-  const actorMaxY = feetY + 1.65;
+  const actorMaxY = feetY + actorHeight;
 
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < colliders.length; i++) {
@@ -128,6 +160,51 @@ export function resolveCircleAABB(
           else if (minPen === penRight) px = b.maxX + radius;
           else if (minPen === penTop) pz = b.minZ - radius;
           else pz = b.maxZ + radius;
+        }
+      }
+    }
+  }
+
+  // Keep actors climbing the Grand Staircase safely inside its width
+  if (
+    feetY >= 0.25 &&
+    feetY < FLOOR_HEIGHT - 0.1 &&
+    pz <= STAIR_BOUNDS.startZ &&
+    pz >= STAIR_BOUNDS.endZ
+  ) {
+    px = Math.max(
+      STAIR_BOUNDS.minX + radius,
+      Math.min(STAIR_BOUNDS.maxX - radius, px),
+    );
+  }
+
+  // Sloped under-stairs headroom clearance on Floor 0
+  if (
+    feetY < 0.25 &&
+    px >= STAIR_BOUNDS.minX - radius &&
+    px <= STAIR_BOUNDS.maxX + radius &&
+    pz >= STAIR_BOUNDS.endZ - radius &&
+    pz <= STAIR_BOUNDS.startZ + radius
+  ) {
+    const stairSurfY = getStairElevationAtZ(pz);
+    if (stairSurfY - feetY > 0.45) {
+      const clearance = stairSurfY - 0.28;
+      if (actorHeight > clearance) {
+        const minReqY = actorHeight + 0.28;
+        const tReq = Math.max(0, Math.min(1, minReqY / FLOOR_HEIGHT));
+        const zClear =
+          STAIR_BOUNDS.startZ - tReq * (STAIR_BOUNDS.startZ - STAIR_BOUNDS.endZ);
+
+        const pushNorth = Math.abs(pz - zClear);
+        const pushWest = Math.abs(px - (STAIR_BOUNDS.minX - radius));
+        const pushEast = Math.abs(STAIR_BOUNDS.maxX + radius - px);
+
+        if (pushNorth <= pushWest && pushNorth <= pushEast) {
+          pz = Math.min(pz, zClear);
+        } else if (pushWest <= pushEast) {
+          px = STAIR_BOUNDS.minX - radius;
+        } else {
+          px = STAIR_BOUNDS.maxX + radius;
         }
       }
     }
@@ -188,7 +265,6 @@ export function hasLineOfSight(
   bz: number,
   doors: DoorDef[],
 ): boolean {
-  // Check Floor 1 floor slab occlusion (y = FLOOR_HEIGHT - 0.15)
   const slabY1 = FLOOR_HEIGHT - 0.15;
   if ((ay < slabY1 && by > slabY1) || (by < slabY1 && ay > slabY1)) {
     const dy = by - ay;
@@ -205,7 +281,6 @@ export function hasLineOfSight(
     }
   }
 
-  // Check Floor 0 / Basement ceiling slab occlusion (y = -0.15)
   const slabY0 = -0.15;
   if ((ay < slabY0 && by > slabY0) || (by < slabY0 && ay > slabY0)) {
     const dy = by - ay;
@@ -219,6 +294,25 @@ export function hasLineOfSight(
         iz >= BASEMENT_STAIR_BOUNDS.minZ - 0.15 &&
         iz <= BASEMENT_STAIR_BOUNDS.maxZ + 0.15;
       if (!overBaseStairwell) return false;
+    }
+  }
+
+  const stairSamples = 6;
+  for (let s = 1; s < stairSamples; s++) {
+    const t = s / stairSamples;
+    const sx = ax + (bx - ax) * t;
+    const sy = ay + (by - ay) * t;
+    const sz = az + (bz - az) * t;
+    if (
+      sx >= STAIR_BOUNDS.minX &&
+      sx <= STAIR_BOUNDS.maxX &&
+      sz >= STAIR_BOUNDS.endZ &&
+      sz <= STAIR_BOUNDS.startZ
+    ) {
+      const treadTop = getStairElevationAtZ(sz);
+      const treadBot = treadTop - 0.3;
+      if (sy >= treadBot && sy <= treadTop + 0.15) return false;
+      if (Math.min(ay, by) < treadBot && Math.max(ay, by) > treadTop) return false;
     }
   }
 
@@ -330,11 +424,40 @@ export function findPathBetweenPoints(
   return waypoints;
 }
 
+export interface SimulationOptions {
+  onlineMode?: boolean;
+  perks?: Partial<PlayerPerks>;
+  preferredRoute?: EscapeRouteId;
+}
+
 export function createSimulation(
   difficulty: Difficulty = 'normal',
   initialGameState: SimulationState['gameState'] = 'title',
+  options?: SimulationOptions,
 ): SimulationState {
   const firstPatrolNode = NODE_MAP.get(PATROL_ROUTE[0])!;
+  const activePerks: PlayerPerks = {
+    speedBoost: Boolean(options?.perks?.speedBoost),
+    extraSlot: Boolean(options?.perks?.extraSlot),
+    starterVase: Boolean(options?.perks?.starterVase),
+  };
+  const items = createInitialItems();
+  let starterHeld: ItemId | null = null;
+  if (activePerks.starterVase && initialGameState === 'playing') {
+    items.push({
+      uid: 'item_vase_starter',
+      itemId: 'decoy_vase',
+      nameAr: ITEM_CATALOG.decoy_vase.nameAr,
+      hintAr: ITEM_CATALOG.decoy_vase.hintAr,
+      x: PLAYER_SPAWN.x,
+      y: PLAYER_SPAWN.y + 0.5,
+      z: PLAYER_SPAWN.z,
+      pickedUp: true,
+      revealed: true,
+    });
+    starterHeld = 'decoy_vase';
+  }
+
   return {
     gameState: initialGameState,
     difficulty,
@@ -342,6 +465,11 @@ export function createSimulation(
     maxDays: 5,
     elapsedSeconds: 0,
     outcome: 'none',
+    escapeRouteUsed: 'none',
+    preferredRoute: options?.preferredRoute ?? 'door',
+    onlineMode: Boolean(options?.onlineMode),
+    anyTeammateCaged: false,
+    activePerks,
     jumpscareTimer: 0,
     day5CutsceneTimer: 0,
     dayTransitionTimer: 0,
@@ -357,10 +485,14 @@ export function createSimulation(
       isCrouching: false,
       isHidden: false,
       hiddenSpotId: null,
-      heldItem: null,
+      heldItem: starterHeld,
+      secondaryItem: null,
       flashlightOn: true,
       bowCooldown: 0,
       trappedTimer: 0,
+      isCaged: false,
+      cagedTimer: 0,
+      isDowned: false,
       bobPhase: 0,
       noiseLevel: 0,
     },
@@ -401,6 +533,12 @@ export function createSimulation(
       padlock: true,
       master: true,
     },
+    car: {
+      batteryInstalled: false,
+      fueled: false,
+      keyInserted: false,
+      garageDoorOpen: false,
+    },
     missions: {
       fuseInstalled: false,
       safeOpened: false,
@@ -412,15 +550,28 @@ export function createSimulation(
       grannyStunCount: 0,
     },
     doors: createInitialDoors(),
-    items: createInitialItems(),
+    items,
     traps: createInitialTraps(difficulty),
     recentNoise: null,
     hitstopTimer: 0,
     trauma: 0,
     bannerMessage:
-      'استكشف الطابقين والطابق السفلي وأنجز المهام السرية لفتح أقفال الباب الرئيسي!',
+      'الجدة تتجول في الطابق العلوي الآن — اختر الهروب من الباب الرئيسي أو سيارة الكراج!',
     bannerTimer: 5.5,
   };
+}
+
+function dropHeldToBedroom(sim: SimulationState, slotItem: ItemId | null, offsetX: number): void {
+  if (!slotItem) return;
+  const item = sim.items.find(
+    (it) => it.itemId === slotItem && it.pickedUp,
+  );
+  if (item) {
+    item.pickedUp = false;
+    item.x = -7.0 + offsetX;
+    item.y = 0.25;
+    item.z = -8.5;
+  }
 }
 
 export function resetDayPositions(sim: SimulationState): void {
@@ -440,20 +591,15 @@ export function resetDayPositions(sim: SimulationState): void {
   sim.player.hiddenSpotId = null;
   sim.player.bowCooldown = 0;
   sim.player.trappedTimer = 0;
+  sim.player.isCaged = false;
+  sim.player.cagedTimer = 0;
+  sim.player.isDowned = false;
   sim.player.noiseLevel = 0;
 
-  if (sim.player.heldItem) {
-    const item = sim.items.find(
-      (it) => it.itemId === sim.player.heldItem && it.pickedUp,
-    );
-    if (item) {
-      item.pickedUp = false;
-      item.x = -7.0;
-      item.y = 0.25;
-      item.z = -8.5;
-    }
-    sim.player.heldItem = null;
-  }
+  dropHeldToBedroom(sim, sim.player.heldItem, 0);
+  sim.player.heldItem = null;
+  dropHeldToBedroom(sim, sim.player.secondaryItem, 0.5);
+  sim.player.secondaryItem = null;
 
   sim.granny.x = GRANNY_SPAWN.x;
   sim.granny.y = GRANNY_SPAWN.y;
@@ -480,6 +626,27 @@ export function resetDayPositions(sim: SimulationState): void {
   sim.granny.sawPlayerHide = false;
   sim.recentNoise = null;
   sim.hitstopTimer = 0;
+}
+
+export function rescueLocalPlayerFromCage(sim: SimulationState, rescuerName?: string): boolean {
+  if (!sim.player.isCaged) return false;
+  sim.player.isCaged = false;
+  sim.player.cagedTimer = 0;
+  sim.player.isDowned = false;
+  sim.player.isHidden = false;
+  sim.player.hiddenSpotId = null;
+  sim.player.x = PRISON_CAGE_RESCUE_EXIT.x;
+  sim.player.feetY = PRISON_CAGE_RESCUE_EXIT.y;
+  sim.player.y = PRISON_CAGE_RESCUE_EXIT.y + 1.65;
+  sim.player.z = PRISON_CAGE_RESCUE_EXIT.z;
+  setBanner(
+    sim,
+    rescuerName
+      ? `قام ${rescuerName} بفتح الزنزانة وتحريرك — اهرب بسرعة!`
+      : 'تم تحريرك من زنزانة القبو — واصل الهروب!',
+    4.2,
+  );
+  return true;
 }
 
 export function closeLoreReading(sim: SimulationState): void {
@@ -553,6 +720,10 @@ export type InteractTarget =
 
 export function findInteractTarget(sim: SimulationState): InteractTarget | null {
   const p = sim.player;
+
+  if (p.isCaged || p.isDowned) {
+    return null;
+  }
 
   if (p.isHidden && p.hiddenSpotId) {
     const spot = HIDING_SPOTS.find((s) => s.id === p.hiddenSpotId);
@@ -628,7 +799,7 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
     }
   }
 
-  // 3. Check Legendary Mission Interactables + Lore Easter Egg
+  // 3. Check Mission & Car & Cage Interactables
   for (let i = 0; i < MISSION_INTERACTABLES.length; i++) {
     const def = MISSION_INTERACTABLES[i];
     if (Math.abs(def.y - (p.feetY + 0.9)) > 1.85) continue;
@@ -639,13 +810,17 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
     if (def.id === 'grandfather_clock' && sim.missions.clockFixed) continue;
     if (def.id === 'boiler_unit' && sim.missions.boilerFixed) continue;
     if (def.id === 'rusted_chest' && sim.missions.chestMelted) continue;
+    if (def.id === 'prison_cage' && !sim.anyTeammateCaged) continue;
 
     const dx = def.x - p.x;
     const dz = def.z - p.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 2.5) {
+    const reachLimit = def.id === 'escape_car' ? 3.45 : 2.55;
+    const minDot = def.id === 'escape_car' ? 0.15 : 0.35;
+
+    if (dist < reachLimit) {
       const dot = (dx * dirX + dz * dirZ) / Math.max(dist, 0.001);
-      if (dot > 0.35) {
+      if (dot > minDot) {
         let canActivate = false;
         let promptAr = def.nameAr;
 
@@ -680,6 +855,40 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
         } else if (def.id === 'lore_note') {
           canActivate = true;
           promptAr = 'اقرأ المذكرة السرية (قصة المنزل)';
+        } else if (def.id === 'garage_switch') {
+          canActivate = !sim.car.garageDoorOpen;
+          promptAr = sim.car.garageDoorOpen
+            ? 'باب الكراج مفتوح للهروب!'
+            : 'افتح باب الكراج المعدني (يصدر ضجيجاً!)';
+        } else if (def.id === 'prison_cage') {
+          canActivate = true;
+          promptAr = 'حرر زميلك من الزنزانة!';
+        } else if (def.id === 'escape_car') {
+          if (p.heldItem === 'car_battery' && !sim.car.batteryInstalled) {
+            canActivate = true;
+            promptAr = 'ركّب بطارية السيارة';
+          } else if (p.heldItem === 'car_fuel' && !sim.car.fueled) {
+            canActivate = true;
+            promptAr = 'املأ خزان السيارة بالبنزين';
+          } else if (p.heldItem === 'car_key' && !sim.car.keyInserted) {
+            canActivate = true;
+            promptAr = 'أدخل مفتاح تشغيل السيارة';
+          } else if (sim.car.batteryInstalled && sim.car.fueled && sim.car.keyInserted) {
+            if (sim.car.garageDoorOpen) {
+              canActivate = true;
+              promptAr = 'قد السيارة واهرب من الكراج!';
+            } else {
+              canActivate = false;
+              promptAr = 'السيارة جاهزة — افتح باب الكراج من الزر الجانبي!';
+            }
+          } else {
+            canActivate = false;
+            const missing: string[] = [];
+            if (!sim.car.batteryInstalled) missing.push('البطارية');
+            if (!sim.car.fueled) missing.push('البنزين');
+            if (!sim.car.keyInserted) missing.push('مفتاح السيارة');
+            promptAr = `سيارة الهروب — ينقصها: ${missing[0]}`;
+          }
         }
 
         const score = dist - dot * 0.55;
@@ -760,6 +969,14 @@ function getMatchingOrNextLock(sim: SimulationState): {
   return { canUnlock: false, lockId: null };
 }
 
+function consumeHeldItem(sim: SimulationState): void {
+  sim.player.heldItem = null;
+  if (sim.activePerks.extraSlot && sim.player.secondaryItem) {
+    sim.player.heldItem = sim.player.secondaryItem;
+    sim.player.secondaryItem = null;
+  }
+}
+
 function setBanner(sim: SimulationState, msg: string, duration = 3.6): void {
   sim.bannerMessage = msg;
   sim.bannerTimer = duration;
@@ -776,6 +993,7 @@ export function stepSimulation(
   sim: SimulationState,
   input: SimInput,
   rawDt: number,
+  skipGrannyAI = false,
 ): SimEvent[] {
   const events: SimEvent[] = [];
   const dt = Math.min(rawDt, 0.05);
@@ -790,7 +1008,6 @@ export function stepSimulation(
     if (sim.bannerTimer === 0) sim.bannerMessage = '';
   }
 
-  // Pause simulation gently while reading Easter Egg lore sheet
   if (sim.readingLore) {
     if (input.interactPressed || input.dropPressed) {
       sim.readingLore = false;
@@ -798,12 +1015,52 @@ export function stepSimulation(
     return events;
   }
 
-  // 1. Real 3D Jumpscare Sequence before Day transition / Day 5 execution cutscene
+  // 1. Real 3D Jumpscare Sequence -> Online Prisoner Cage OR Solo Day Transition / Day 5 Cutscene
   if (sim.jumpscareTimer > 0) {
     sim.jumpscareTimer = Math.max(0, sim.jumpscareTimer - dt);
     sim.trauma = 0.85;
     if (sim.jumpscareTimer === 0) {
-      if (sim.day >= sim.maxDays) {
+      if (sim.onlineMode) {
+        // Lock player inside the Basement Prisoner Cage for teammates to rescue!
+        sim.player.isCaged = true;
+        sim.player.cagedTimer = CAGE_TIMER_SECONDS;
+        sim.player.isDowned = false;
+        sim.player.isHidden = false;
+        sim.player.hiddenSpotId = null;
+        sim.player.isCrouching = false;
+        sim.player.x = PRISON_CAGE_SPAWN.x;
+        sim.player.feetY = PRISON_CAGE_SPAWN.y;
+        sim.player.y = PRISON_CAGE_SPAWN.y + 1.65;
+        sim.player.z = PRISON_CAGE_SPAWN.z;
+        sim.player.yaw = PRISON_CAGE_SPAWN.yaw;
+        sim.player.pitch = 0;
+
+        // Granny returns to main patrol floor so she doesn't camp right outside cage door
+        const patrolNode = NODE_MAP.get('f0_hall_c')!;
+        sim.granny.state = 'patrol';
+        sim.granny.targetX = patrolNode.x;
+        sim.granny.targetY = patrolNode.y;
+        sim.granny.targetZ = patrolNode.z;
+        sim.granny.pathQueue = findPathBetweenPoints(
+          sim.granny.x,
+          sim.granny.y,
+          sim.granny.z,
+          patrolNode.x,
+          patrolNode.y,
+          patrolNode.z,
+        );
+        setBanner(
+          sim,
+          `أمسكت بك الجدة وحبستك في زنزانة القبو! انتظر زملاءك لإنقاذك خلال ${CAGE_TIMER_SECONDS}ث!`,
+          5.0,
+        );
+        events.push({
+          type: 'caged',
+          x: PRISON_CAGE_SPAWN.x,
+          y: BASEMENT_Y,
+          z: PRISON_CAGE_SPAWN.z,
+        });
+      } else if (sim.day >= sim.maxDays) {
         // Transition into Day 5 Basement Execution Story Cutscene!
         sim.day5CutsceneTimer = DAY5_CUTSCENE_DURATION;
         sim.player.isHidden = false;
@@ -811,12 +1068,12 @@ export function stepSimulation(
         sim.player.feetY = BASEMENT_Y;
         sim.player.y = BASEMENT_Y + 0.65;
         sim.player.z = 7.45;
-        sim.player.yaw = 0; // Looking North toward Granny
+        sim.player.yaw = 0;
         sim.player.pitch = 0.25;
         sim.granny.x = -7.2;
         sim.granny.y = BASEMENT_Y;
         sim.granny.z = 5.95;
-        sim.granny.yaw = Math.PI; // Facing +Z toward player
+        sim.granny.yaw = Math.PI;
         sim.granny.state = 'attack_windup';
       } else {
         sim.day += 1;
@@ -842,7 +1099,7 @@ export function stepSimulation(
     return events;
   }
 
-  // 3. Day Transition Overlay (Days 1-4)
+  // 3. Day Transition Overlay (Days 1-4 Solo)
   if (sim.dayTransitionTimer > 0) {
     sim.dayTransitionTimer = Math.max(0, sim.dayTransitionTimer - dt);
     if (sim.dayTransitionTimer === 0) {
@@ -862,6 +1119,20 @@ export function stepSimulation(
   const cfg = DIFFICULTY_CONFIGS[sim.difficulty];
   const p = sim.player;
 
+  // Online Cage Countdown Timer
+  if (p.isCaged && p.cagedTimer > 0) {
+    p.cagedTimer = Math.max(0, p.cagedTimer - dt);
+    if (p.cagedTimer === 0) {
+      p.isCaged = false;
+      p.isDowned = true;
+      setBanner(
+        sim,
+        'انتهى وقت الإنقاذ! أصبحت تراقب زملاءك حتى نهاية الجولة أو بداية يوم جديد.',
+        5.0,
+      );
+    }
+  }
+
   p.noiseLevel = Math.max(0, p.noiseLevel - dt * 1.6);
   if (p.bowCooldown > 0) {
     p.bowCooldown = Math.max(0, p.bowCooldown - dt);
@@ -872,15 +1143,31 @@ export function stepSimulation(
     events.push({ type: 'flashlight' });
   }
 
-  if (input.toggleCrouchPressed && !p.isHidden) {
-    p.isCrouching = !p.isCrouching;
+  // Swap 2-slot backpack [KeyQ]
+  if (input.swapPressed && sim.activePerks.extraSlot && !p.isCaged && !p.isDowned) {
+    if (p.heldItem || p.secondaryItem) {
+      const tmp = p.heldItem;
+      p.heldItem = p.secondaryItem;
+      p.secondaryItem = tmp;
+      const nowInHand = p.heldItem ? ITEM_CATALOG[p.heldItem].nameAr : 'اليد فارغة';
+      setBanner(sim, `بدّلت الأداة — في يدك الآن: ${nowInHand}`, 2.4);
+      events.push({ type: 'swap' });
+    }
+  }
+
+  if (input.toggleCrouchPressed && !p.isHidden && !p.isCaged && !p.isDowned) {
+    if (p.isCrouching && !canStandAtPosition(p.x, p.feetY, p.z, PLAYER_RADIUS)) {
+      setBanner(sim, 'السقف منخفض تحت السلم — ابقَ منحنياً للعبور!', 2.2);
+    } else {
+      p.isCrouching = !p.isCrouching;
+    }
   }
 
   p.yaw += input.yawDelta;
   p.pitch = Math.max(-1.35, Math.min(1.35, p.pitch + input.pitchDelta));
 
   // Interaction
-  if (input.interactPressed) {
+  if (input.interactPressed && !p.isCaged && !p.isDowned) {
     const target = findInteractTarget(sim);
     if (target) {
       if (target.kind === 'hide_exit') {
@@ -920,7 +1207,15 @@ export function stepSimulation(
           );
         events.push({ type: 'hide_enter' });
       } else if (target.kind === 'item') {
-        if (p.heldItem) {
+        if (!p.heldItem) {
+          target.item.pickedUp = true;
+          p.heldItem = target.item.itemId;
+        } else if (sim.activePerks.extraSlot && !p.secondaryItem) {
+          // Store previous held item into backpack 2nd slot and hold newly picked item
+          p.secondaryItem = p.heldItem;
+          target.item.pickedUp = true;
+          p.heldItem = target.item.itemId;
+        } else {
           const prevItem = sim.items.find(
             (it) => it.itemId === p.heldItem && it.pickedUp,
           );
@@ -930,9 +1225,9 @@ export function stepSimulation(
             prevItem.y = target.item.y;
             prevItem.z = target.item.z;
           }
+          target.item.pickedUp = true;
+          p.heldItem = target.item.itemId;
         }
-        target.item.pickedUp = true;
-        p.heldItem = target.item.itemId;
         setBanner(sim, `التقطت ${target.item.nameAr} — ${target.item.hintAr}`, 4.0);
         events.push({ type: 'pickup', itemId: target.item.itemId });
       } else if (target.kind === 'mission') {
@@ -942,13 +1237,97 @@ export function stepSimulation(
           setBanner(sim, 'اكتشفت المذكرة السرية المنسية في القبو!', 4.0);
           events.push({
             type: 'lore_open',
+            missionId: 'lore_note',
             x: target.def.x,
             y: target.def.y,
             z: target.def.z,
           });
+        } else if (target.def.id === 'prison_cage') {
+          sim.anyTeammateCaged = false;
+          emitNoise(sim, target.def.x, target.def.y, target.def.z, 11.0, 'فتح زنزانة الأسر!');
+          setBanner(sim, 'فتحت باب الزنزانة لتحرير زميلك!', 3.6);
+          events.push({
+            type: 'rescue',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else if (target.def.id === 'garage_switch') {
+          if (!sim.car.garageDoorOpen) {
+            sim.car.garageDoorOpen = true;
+            emitNoise(sim, target.def.x, target.def.y, target.def.z, 16.0, 'فتح باب الكراج المعدني!');
+            setBanner(sim, 'انفتح باب الكراج المعدني بصوت عالٍ! انتبه قد تأتي الجدة!', 4.2);
+            events.push({
+              type: 'car_step',
+              carStepId: 'garage_door',
+              x: target.def.x,
+              y: target.def.y,
+              z: target.def.z,
+            });
+          } else {
+            setBanner(sim, 'باب الكراج مفتوح بالفعل!', 2.2);
+          }
+        } else if (target.def.id === 'escape_car') {
+          if (p.heldItem === 'car_battery' && !sim.car.batteryInstalled) {
+            sim.car.batteryInstalled = true;
+            consumeHeldItem(sim);
+            emitNoise(sim, target.def.x, target.def.y, target.def.z, 9.5, 'تركيب بطارية السيارة');
+            setBanner(sim, 'تم تركيب بطارية السيارة بنجاح!', 3.6);
+            events.push({
+              type: 'car_step',
+              carStepId: 'battery',
+              x: target.def.x,
+              y: target.def.y,
+              z: target.def.z,
+            });
+          } else if (p.heldItem === 'car_fuel' && !sim.car.fueled) {
+            sim.car.fueled = true;
+            consumeHeldItem(sim);
+            emitNoise(sim, target.def.x, target.def.y, target.def.z, 8.5, 'تعبئة بنزين السيارة');
+            setBanner(sim, 'تم تزويد السيارة بالوقود بنجاح!', 3.6);
+            events.push({
+              type: 'car_step',
+              carStepId: 'fuel',
+              x: target.def.x,
+              y: target.def.y,
+              z: target.def.z,
+            });
+          } else if (p.heldItem === 'car_key' && !sim.car.keyInserted) {
+            sim.car.keyInserted = true;
+            consumeHeldItem(sim);
+            emitNoise(sim, target.def.x, target.def.y, target.def.z, 8.0, 'تشغيل مفتاح السيارة');
+            setBanner(
+              sim,
+              sim.car.batteryInstalled && sim.car.fueled && sim.car.garageDoorOpen
+                ? 'دار محرك السيارة! تفاعل معها للانطلاق والهروب الآن!'
+                : 'أدخلت مفتاح السيارة في مكان التشغيل!',
+              3.8,
+            );
+            events.push({
+              type: 'car_step',
+              carStepId: 'key',
+              x: target.def.x,
+              y: target.def.y,
+              z: target.def.z,
+            });
+          } else if (
+            sim.car.batteryInstalled &&
+            sim.car.fueled &&
+            sim.car.keyInserted &&
+            sim.car.garageDoorOpen
+          ) {
+            sim.gameState = 'gameover';
+            sim.outcome = 'escaped';
+            sim.escapeRouteUsed = 'car';
+            events.push({ type: 'escape', route: 'car' });
+            return events;
+          } else {
+            setBanner(sim, target.promptAr, 3.2);
+            events.push({ type: 'lock_rattle' });
+          }
         } else if (target.def.id === 'boiler_unit' && target.canActivate) {
           sim.missions.boilerFixed = true;
-          p.heldItem = null;
+          consumeHeldItem(sim);
           revealWorldItem(sim, 'item_chemical_acid');
           emitNoise(sim, target.def.x, target.def.y, target.def.z, 12.0, 'إصلاح مرجل البخار!');
           setBanner(
@@ -958,13 +1337,14 @@ export function stepSimulation(
           );
           events.push({
             type: 'mission_step',
+            missionId: 'boiler_unit',
             x: target.def.x,
             y: target.def.y,
             z: target.def.z,
           });
         } else if (target.def.id === 'rusted_chest' && target.canActivate) {
           sim.missions.chestMelted = true;
-          p.heldItem = null;
+          consumeHeldItem(sim);
           revealWorldItem(sim, 'item_clock_cog');
           emitNoise(sim, target.def.x, target.def.y, target.def.z, 10.5, 'ذوبان قفل الصندوق!');
           setBanner(
@@ -974,6 +1354,7 @@ export function stepSimulation(
           );
           events.push({
             type: 'mission_step',
+            missionId: 'rusted_chest',
             x: target.def.x,
             y: target.def.y,
             z: target.def.z,
@@ -981,7 +1362,7 @@ export function stepSimulation(
         } else if (target.def.id === 'breaker_box' && target.canActivate) {
           sim.missions.fuseInstalled = true;
           sim.missions.safeOpened = true;
-          p.heldItem = null;
+          consumeHeldItem(sim);
           revealWorldItem(sim, 'item_master_key');
           emitNoise(sim, target.def.x, target.def.y, target.def.z, 10.0, 'تشغيل لوحة الكهرباء!');
           setBanner(
@@ -991,13 +1372,14 @@ export function stepSimulation(
           );
           events.push({
             type: 'mission_step',
+            missionId: 'breaker_box',
             x: target.def.x,
             y: target.def.y,
             z: target.def.z,
           });
         } else if (target.def.id === 'nailed_crate' && target.canActivate) {
           sim.missions.crateOpened = true;
-          p.heldItem = null;
+          consumeHeldItem(sim);
           revealWorldItem(sim, 'item_wire_cutters');
           emitNoise(sim, target.def.x, target.def.y, target.def.z, 13.5, 'كسر الصندوق الخشبي!');
           setBanner(
@@ -1007,13 +1389,14 @@ export function stepSimulation(
           );
           events.push({
             type: 'mission_step',
+            missionId: 'nailed_crate',
             x: target.def.x,
             y: target.def.y,
             z: target.def.z,
           });
         } else if (target.def.id === 'grandfather_clock' && target.canActivate) {
           sim.missions.clockFixed = true;
-          p.heldItem = null;
+          consumeHeldItem(sim);
           revealWorldItem(sim, 'item_padlock_key');
           emitNoise(sim, target.def.x, target.def.y, target.def.z, 15.0, 'رنين ساعة الجد!');
           setBanner(
@@ -1023,6 +1406,7 @@ export function stepSimulation(
           );
           events.push({
             type: 'mission_step',
+            missionId: 'grandfather_clock',
             x: target.def.x,
             y: target.def.y,
             z: target.def.z,
@@ -1046,11 +1430,12 @@ export function stepSimulation(
           target.door.openProgress = 1;
           sim.gameState = 'gameover';
           sim.outcome = 'escaped';
-          events.push({ type: 'escape' });
+          sim.escapeRouteUsed = 'door';
+          events.push({ type: 'escape', route: 'door' });
           return events;
         } else if (target.nextLock) {
           sim.locks[target.nextLock] = false;
-          p.heldItem = null;
+          consumeHeldItem(sim);
           const remaining = 4 - countUnlockedLocks(sim.locks);
           emitNoise(sim, target.door.x, target.door.y, target.door.z, 12.0, 'صوت فك قفل!');
           setBanner(
@@ -1077,7 +1462,7 @@ export function stepSimulation(
   }
 
   // Drop or Fire Stun Bow [KeyG]
-  if (input.dropPressed && p.heldItem && !p.isHidden) {
+  if (input.dropPressed && p.heldItem && !p.isHidden && !p.isCaged && !p.isDowned) {
     if (p.heldItem === 'stun_bow') {
       if (p.bowCooldown > 0) {
         setBanner(
@@ -1144,7 +1529,7 @@ export function stepSimulation(
         item.x = dropPos.x;
         item.y = dropY + 0.16;
         item.z = dropPos.z;
-        p.heldItem = null;
+        consumeHeldItem(sim);
         const noiseRadius = heldId === 'decoy_vase' ? 24.0 : 16.0;
         emitNoise(
           sim,
@@ -1170,8 +1555,14 @@ export function stepSimulation(
     }
   }
 
-  // Active colliders (static + closed doors)
+  // Active colliders (static + closed doors + garage shutter + prison cage gate)
   const activeColliders: AABB[] = [...STATIC_COLLIDERS];
+  if (!sim.car.garageDoorOpen) {
+    activeColliders.push(GARAGE_SHUTTER_COLLIDER);
+  }
+  if (p.isCaged || sim.anyTeammateCaged) {
+    activeColliders.push(PRISON_CAGE_GATE_COLLIDER);
+  }
   for (let i = 0; i < sim.doors.length; i++) {
     const d = sim.doors[i];
     const targetOpen = d.isOpen ? 1 : 0;
@@ -1193,7 +1584,7 @@ export function stepSimulation(
   if (p.trappedTimer > 0) {
     p.trappedTimer = Math.max(0, p.trappedTimer - dt);
     sim.trauma = Math.max(sim.trauma, 0.25);
-  } else if (!p.isHidden) {
+  } else if (!p.isHidden && !p.isDowned) {
     const fwdX = -Math.sin(p.yaw);
     const fwdZ = -Math.cos(p.yaw);
     const rightX = Math.cos(p.yaw);
@@ -1206,13 +1597,16 @@ export function stepSimulation(
     if (len > 0.01) {
       moveX /= len;
       moveZ /= len;
-      const speed = p.isCrouching ? 2.15 : 4.05;
+      const speedMult = sim.activePerks.speedBoost ? 1.14 : 1.0;
+      const speed = (p.isCrouching ? 2.15 : 4.05) * speedMult;
+      const actorHeight = p.isCrouching ? 1.0 : 1.72;
       const nextPos = resolveCircleAABB(
         p.x + moveX * speed * dt,
         p.feetY,
         p.z + moveZ * speed * dt,
         PLAYER_RADIUS,
         activeColliders,
+        actorHeight,
       );
       const movedDist = Math.hypot(nextPos.x - p.x, nextPos.z - p.z);
       p.x = nextPos.x;
@@ -1224,7 +1618,7 @@ export function stepSimulation(
       const nextPhase = Math.floor(p.bobPhase / Math.PI);
       if (nextPhase !== prevPhase) {
         events.push({ type: 'footstep' });
-        if (!p.isCrouching) {
+        if (!p.isCrouching && !p.isCaged) {
           emitNoise(sim, p.x, p.feetY, p.z, 5.4, 'خطوات');
         }
       }
@@ -1233,7 +1627,7 @@ export function stepSimulation(
     const targetEyeY = p.feetY + (p.isCrouching ? 1.0 : 1.65);
     p.y += (targetEyeY - p.y) * Math.min(1, dt * 12);
 
-    if (!p.isCrouching) {
+    if (!p.isCrouching && !p.isCaged) {
       for (let i = 0; i < sim.traps.length; i++) {
         const tr = sim.traps[i];
         if (!tr.triggered && Math.abs(p.feetY - tr.y) < 1.0) {
@@ -1258,7 +1652,9 @@ export function stepSimulation(
     if (sim.recentNoise.age > 4.0) sim.recentNoise = null;
   }
 
-  stepGrannyAI(sim, dt, activeColliders, events);
+  if (!skipGrannyAI) {
+    stepGrannyAI(sim, dt, activeColliders, events);
+  }
 
   return events;
 }
@@ -1277,13 +1673,11 @@ function tryPlaceDynamicBearTrap(
   const tz = Math.max(-10.8, Math.min(10.8, g.lastChaseZ));
   const ty = resolveFlatFloorY(g.lastChaseY);
 
-  // Never block staircases directly
   if (isOnUpperStairs(tx, tz, ty) || isOnBasementStairs(tx, tz, ty)) {
     g.hasChaseTrail = false;
     return { placed: false, trapX: 0, trapY: 0, trapZ: 0 };
   }
 
-  // Avoid stacking onto an existing trap
   const tooClose = sim.traps.some(
     (tr) => Math.abs(tr.y - ty) < 0.8 && Math.hypot(tr.x - tx, tr.z - tz) < 1.8,
   );
@@ -1292,7 +1686,6 @@ function tryPlaceDynamicBearTrap(
     return { placed: false, trapX: 0, trapY: 0, trapZ: 0 };
   }
 
-  // Keep trap count bounded by difficulty (recycle oldest if max reached)
   if (sim.traps.length >= cfg.trapCount) {
     sim.traps.shift();
   }
@@ -1394,7 +1787,6 @@ function stepGrannyAI(
     g.targetZ = p.z;
     g.stateTimer = 5.0;
 
-    // Record player's last flat-floor location during chase for dynamic Bear Trap placement!
     if (!isOnUpperStairs(p.x, p.z, p.feetY) && !isOnBasementStairs(p.x, p.z, p.feetY)) {
       g.lastChaseX = p.x;
       g.lastChaseY = resolveFlatFloorY(p.feetY);
@@ -1408,11 +1800,12 @@ function stepGrannyAI(
     g.yaw = Math.atan2(-(p.x - g.x), -(p.z - g.z));
     if (g.windupTimer <= 0) {
       if (
+        !p.isCaged &&
+        !p.isDowned &&
         distToPlayer < 2.0 &&
         Math.abs(p.feetY - g.y) < 1.8 &&
         (!p.isHidden || g.sawPlayerHide)
       ) {
-        // Trigger 3D Jumpscare immediately on catch (transitions to next day or Day 5 execution cutscene)
         sim.jumpscareTimer = JUMPSCARE_DURATION;
         sim.hitstopTimer = 0.06;
         sim.trauma = 1.0;
@@ -1428,6 +1821,8 @@ function stepGrannyAI(
 
   if (g.state === 'chase') {
     if (
+      !p.isCaged &&
+      !p.isDowned &&
       distToPlayer < 1.55 &&
       Math.abs(p.feetY - g.y) < 1.6 &&
       (!p.isHidden || g.sawPlayerHide)
@@ -1459,7 +1854,6 @@ function stepGrannyAI(
         );
       }
       if (g.stateTimer <= 0) {
-        // Granny lost chase -> place Bear Trap at last chase point & retreat away!
         const res = tryPlaceDynamicBearTrap(sim, events);
         g.state = 'patrol';
         g.stuckTimer = 0;
@@ -1523,7 +1917,6 @@ function stepGrannyAI(
     let targetWpX = wp.x;
     let targetWpZ = wp.z;
 
-    // Gentle center-channel alignment inside both staircases so Granny never brushes edges/rails
     if (isOnUpperStairs(g.x, g.z, g.y) && Math.abs(wp.x) < 0.5) {
       targetWpX = 0;
     }
@@ -1601,6 +1994,7 @@ function stepGrannyAI(
 function checkGrannySight(sim: SimulationState): boolean {
   const g = sim.granny;
   const p = sim.player;
+  if (p.isCaged || p.isDowned) return false;
   if (p.isHidden && !g.sawPlayerHide) return false;
 
   const cfg = DIFFICULTY_CONFIGS[sim.difficulty];
@@ -1633,6 +2027,36 @@ function checkGrannySight(sim: SimulationState): boolean {
 }
 
 export function buildMissionChecklist(sim: SimulationState): MissionStepSummary[] {
+  if (sim.preferredRoute === 'car') {
+    return [
+      {
+        id: 'car_battery',
+        titleAr: 'اعثر على بطارية السيارة (جناح الجدة بالطابق ٢) وركّبها بالكراج',
+        completed: sim.car.batteryInstalled,
+      },
+      {
+        id: 'car_fuel',
+        titleAr: 'اعثر على جالون البنزين (القبو السفلي) واملأ خزان السيارة',
+        completed: sim.car.fueled,
+      },
+      {
+        id: 'car_key',
+        titleAr: 'اعثر على مفتاح السيارة (المكتبة بالطابق ٢) وأدخله في التشغيل',
+        completed: sim.car.keyInserted,
+      },
+      {
+        id: 'garage_door',
+        titleAr: 'افتح باب الكراج المعدني من الزر الجانبي (ينبه الجدة!)',
+        completed: sim.car.garageDoorOpen,
+      },
+      {
+        id: 'car_drive',
+        titleAr: 'انطلق بسيارة الهروب خارج الكراج',
+        completed: sim.outcome === 'escaped' && sim.escapeRouteUsed === 'car',
+      },
+    ];
+  }
+
   const locksUnlocked = countUnlockedLocks(sim.locks);
   return [
     {
@@ -1661,6 +2085,7 @@ export function buildMissionChecklist(sim: SimulationState): MissionStepSummary[
       completed:
         sim.missions.safeOpened &&
         (sim.player.heldItem === 'master_key' ||
+          sim.player.secondaryItem === 'master_key' ||
           !sim.locks.master ||
           sim.items.find((i) => i.uid === 'item_master_key')?.pickedUp === true),
     },
@@ -1678,7 +2103,23 @@ export function buildMissionChecklist(sim: SimulationState): MissionStepSummary[
 }
 
 function getActiveMissionHint(sim: SimulationState): string {
+  if (sim.player.isCaged) {
+    return `أنت محبوس في زنزانة القبو — متبقي ${Math.ceil(sim.player.cagedTimer)}ث للإنقاذ!`;
+  }
+  if (sim.anyTeammateCaged) {
+    return 'زميلك محبوس في زنزانة القبو! انزل للقبو لفك قفل الزنزانة!';
+  }
+
   const held = sim.player.heldItem;
+  if (held === 'car_battery' && !sim.car.batteryInstalled) {
+    return 'توجه إلى الكراج الشرقي (الطابق الأرضي) وركّب البطارية في السيارة';
+  }
+  if (held === 'car_fuel' && !sim.car.fueled) {
+    return 'توجه إلى الكراج الشرقي واملأ سيارة الهروب بالبنزين';
+  }
+  if (held === 'car_key' && !sim.car.keyInserted) {
+    return 'توجه إلى الكراج الشرقي وأدخل مفتاح السيارة في مكان التشغيل';
+  }
   if (held === 'steam_valve' && !sim.missions.boilerFixed) {
     return 'انزل إلى الطابق السفلي وركّب صمام البخار على المرجل الحديدي';
   }
@@ -1702,8 +2143,22 @@ function getActiveMissionHint(sim: SimulationState): string {
   ) {
     return `معك ${ITEM_CATALOG[held].nameAr} — توجه إلى الباب الرئيسي بالطابق الأرضي`;
   }
+  if (
+    sim.car.batteryInstalled &&
+    sim.car.fueled &&
+    sim.car.keyInserted &&
+    sim.car.garageDoorOpen
+  ) {
+    return 'السيارة جاهزة وباب الكراج مفتوح! قد السيارة واهرب!';
+  }
   if (countUnlockedLocks(sim.locks) === 4) {
     return 'تم فتح جميع الأقفال! افتح الباب الرئيسي الآن!';
+  }
+  if (sim.preferredRoute === 'car') {
+    if (!sim.car.batteryInstalled) return 'طريق السيارة: ابحث عن البطارية في جناح الجدة بالطابق ٢';
+    if (!sim.car.fueled) return 'طريق السيارة: ابحث عن جالون البنزين في القبو السفلي';
+    if (!sim.car.keyInserted) return 'طريق السيارة: ابحث عن مفتاح السيارة في المكتبة بالطابق ٢';
+    return 'افتح باب الكراج المعدني من الزر الجانبي ثم قد السيارة!';
   }
   if (!sim.missions.boilerFixed) {
     return 'المهمة: ابحث عن صمام البخار ثم انزل للقبو لإصلاح المرجل';
@@ -1720,7 +2175,7 @@ function getActiveMissionHint(sim: SimulationState): string {
   if (!sim.missions.crateOpened) {
     return 'المهمة: ابحث عن العتلة الحديدية لفتح صندوق المكتبة بالطابق ٢';
   }
-  return 'أحضر الأدوات الأربع لفتح أقفال الباب الرئيسي للهروب';
+  return 'أحضر الأدوات الأربع لفتح أقفال الباب الرئيسي أو جهّز سيارة الكراج للهروب';
 }
 
 export function getHudSnapshot(
@@ -1732,7 +2187,9 @@ export function getHudSnapshot(
     sim.dayTransitionTimer <= 0 &&
     sim.jumpscareTimer <= 0 &&
     sim.day5CutsceneTimer <= 0 &&
-    !sim.readingLore
+    !sim.readingLore &&
+    !sim.player.isCaged &&
+    !sim.player.isDowned
       ? findInteractTarget(sim)
       : null;
 
@@ -1750,6 +2207,13 @@ export function getHudSnapshot(
     maxDays: sim.maxDays,
     elapsedSeconds: sim.elapsedSeconds,
     outcome: sim.outcome,
+    escapeRouteUsed: sim.escapeRouteUsed,
+    preferredRoute: sim.preferredRoute,
+    onlineMode: sim.onlineMode,
+    isCaged: sim.player.isCaged,
+    cagedRemaining: Math.ceil(sim.player.cagedTimer),
+    isDowned: sim.player.isDowned,
+    anyTeammateCaged: sim.anyTeammateCaged,
     jumpscareActive: sim.jumpscareTimer > 0,
     day5CutsceneActive: sim.day5CutsceneTimer > 0,
     day5CutsceneProgress:
@@ -1765,6 +2229,9 @@ export function getHudSnapshot(
     readingLore: sim.readingLore,
     playerFloor,
     heldItem: sim.player.heldItem,
+    secondaryItem: sim.player.secondaryItem,
+    extraSlotEnabled: sim.activePerks.extraSlot,
+    speedBoostEnabled: sim.activePerks.speedBoost,
     bowReady: sim.player.heldItem === 'stun_bow' && sim.player.bowCooldown <= 0,
     bowCooldown: sim.player.bowCooldown,
     isCrouching: sim.player.isCrouching,
@@ -1781,6 +2248,7 @@ export function getHudSnapshot(
     ),
     locks: { ...sim.locks },
     locksUnlockedCount: countUnlockedLocks(sim.locks),
+    car: { ...sim.car },
     missions: { ...sim.missions },
     missionChecklist: buildMissionChecklist(sim),
     activeMissionHintAr: getActiveMissionHint(sim),

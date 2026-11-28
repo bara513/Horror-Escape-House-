@@ -5,6 +5,7 @@ interface StatusModalsProps {
   onResume: () => void;
   onRestart: () => void;
   onTitle: () => void;
+  onOpenShop?: () => void;
 }
 
 export function StatusModals({
@@ -12,6 +13,7 @@ export function StatusModals({
   onResume,
   onRestart,
   onTitle,
+  onOpenShop,
 }: StatusModalsProps) {
   const completedMissions = hud.missionChecklist.filter((m) => m.completed).length;
 
@@ -82,6 +84,7 @@ export function StatusModals({
 
   if (hud.gameState === 'gameover') {
     const escaped = hud.outcome === 'escaped';
+    const viaCar = hud.escapeRouteUsed === 'car';
     return (
       <div
         className="fixed inset-0 z-30 flex items-center justify-center p-4"
@@ -102,13 +105,34 @@ export function StatusModals({
             className="font-display-horror text-3xl sm:text-4xl font-bold mb-2"
             style={{ color: escaped ? '#86efac' : '#f87171' }}
           >
-            {escaped ? 'نجحت في الهروب!' : 'انتهت الأيام الخمسة'}
-          </h2>
-          <p className="text-xs sm:text-sm font-semibold text-[#c7baa3] mb-5">
             {escaped
-              ? 'أكملت المهام وفتحت جميع أقفال الباب الرئيسي وخرجت حياً من بيت الجدة.'
-              : 'أمسكت بك الجدة للمرة الأخيرة ولم تتمكن من الهروب.'}
+              ? viaCar
+                ? 'هروب مذهل بسيارة الكراج!'
+                : 'نجحت في الهروب!'
+              : 'انتهت المحاولة'}
+          </h2>
+          <p className="text-xs sm:text-sm font-semibold text-[#c7baa3] mb-3">
+            {escaped
+              ? viaCar
+                ? 'ركّبت البطارية والبنزين والمفتاح وفتحت بوابة الكراج لتنطلق بعيداً عن بيت الجدة!'
+                : 'أكملت المهام وفتحت جميع أقفال الباب الرئيسي وخرجت حياً من بيت الجدة.'
+              : hud.onlineMode
+                ? 'أمسكت بك الجدة أو سقط جميع الناجين قبل تحريرهم.'
+                : 'أمسكت بك الجدة للمرة الأخيرة ولم تتمكن من الهروب.'}
           </p>
+
+          {escaped && (
+            <div
+              className="mb-4 px-3 py-2 rounded border text-xs font-extrabold"
+              style={{
+                backgroundColor: 'rgba(22, 101, 52, 0.3)',
+                borderColor: '#4ade80',
+                color: '#fef08a',
+              }}
+            >
+              +١ تختيمة أُضيفت لرصيدك — افتح المتجر لشراء القدرات والسكنات والحجاب!
+            </div>
+          )}
 
           {/* 4 Tabular-Nums Stat Tiles */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-5">
@@ -143,9 +167,9 @@ export function StatusModals({
                 borderColor: 'rgba(130, 108, 86, 0.35)',
               }}
             >
-              <div className="text-[11px] font-bold text-[#a99880]">الأقفال</div>
-              <div className="text-lg font-black tabular-nums text-[#f3e9d6]" dir="ltr">
-                {hud.locksUnlockedCount}/4
+              <div className="text-[11px] font-bold text-[#a99880]">طريق الفرار</div>
+              <div className="text-sm font-black text-[#f3e9d6]">
+                {escaped ? (viaCar ? 'الكراج' : 'الباب') : '—'}
               </div>
             </div>
             <div
@@ -163,6 +187,20 @@ export function StatusModals({
           </div>
 
           <div className="flex flex-col gap-2.5">
+            {escaped && onOpenShop && (
+              <button
+                type="button"
+                onClick={onOpenShop}
+                className="w-full py-2.5 rounded border text-sm font-extrabold cursor-pointer"
+                style={{
+                  backgroundColor: '#7c2d12',
+                  borderColor: '#d4a24c',
+                  color: '#fef08a',
+                }}
+              >
+                متجر الجدة والناجين (قدرات، سكنات، وحجاب)
+              </button>
+            )}
             <button
               type="button"
               data-start="true"

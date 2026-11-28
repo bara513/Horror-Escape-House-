@@ -1,6 +1,6 @@
 {
   "name": "بيت الجدة",
   "description": "لعبة رعب وبقاء ثلاثية الأبعاد من منظور الشخص الأول: اهرب من منزل الجدة خلال خمسة أيام قبل أن تمسك بك.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -4,6 +4,8 @@ import type { ItemId } from '../game/types';
 interface MobileControlsProps {
   interactPrompt: string | null;
   heldItem: ItemId | null;
+  secondaryItem: ItemId | null;
+  extraSlotEnabled: boolean;
   bowReady: boolean;
   bowCooldown: number;
   isCrouching: boolean;
@@ -18,6 +20,8 @@ const JOYSTICK_MAX_RADIUS = 38;
 export function MobileControls({
   interactPrompt,
   heldItem,
+  secondaryItem,
+  extraSlotEnabled,
   bowReady,
   bowCooldown,
   isCrouching,
@@ -115,8 +119,28 @@ export function MobileControls({
 
       {/* Right Thumb: Arabic Touch Action Cluster */}
       <div className="flex flex-col items-end gap-2 pointer-events-auto touch-none" dir="rtl">
-        {/* Top Row: Flashlight & Drop / Stun Bow Fire */}
+        {/* Top Row: Swap, Flashlight & Drop / Stun Bow Fire */}
         <div className="flex items-center gap-1.5 sm:gap-2">
+          {extraSlotEnabled && (heldItem || secondaryItem) && (
+            <button
+              type="button"
+              data-testid="mobile-swap-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                e.currentTarget.blur();
+                onAction('KeyQ');
+              }}
+              className="px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-lg border text-[11px] sm:text-xs font-extrabold cursor-pointer active:scale-95"
+              style={{
+                backgroundColor: 'rgba(22, 34, 52, 0.92)',
+                borderColor: 'rgba(147, 197, 253, 0.65)',
+                color: '#e0f2fe',
+              }}
+            >
+              تبديل
+            </button>
+          )}
+
           {heldItem && (
             <button
               type="button"

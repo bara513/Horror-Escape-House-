@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ItemId } from './types';
+import type { ItemId, PlayerSkinId } from './types';
 
 export interface GrannyRig {
   root: THREE.Group;
@@ -10,6 +10,19 @@ export interface GrannyRig {
   batMesh: THREE.Group;
   leftEye: THREE.Mesh;
   rightEye: THREE.Mesh;
+  hairGroup: THREE.Group;
+  hijabGroup: THREE.Group;
+  hijabDrapeGroup: THREE.Group;
+}
+
+export interface OnlinePeerRig {
+  root: THREE.Group;
+  headGroup: THREE.Group;
+  leftArm: THREE.Mesh;
+  rightArm: THREE.Mesh;
+  flashlightCone: THREE.Mesh;
+  cageIndicator: THREE.Group;
+  skinId: PlayerSkinId;
 }
 
 export interface FrontDoorRig {
@@ -700,7 +713,10 @@ export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
     glassesGroup.add(earArm);
   }
 
-  // Parted Silver-Gray Granny Hair + Side Locks + Rear Bun with Knitting Needle
+  // Parted Silver-Gray Granny Hair + Side Locks + Rear Bun (hidden when Hijab is equipped)
+  const hairGroup = new THREE.Group();
+  headFrame.add(hairGroup);
+
   for (const side of [-1, 1]) {
     const hairSide = new THREE.Mesh(
       new THREE.SphereGeometry(0.146, 12, 10, 0, Math.PI, 0, Math.PI * 0.56),
@@ -709,7 +725,7 @@ export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
     hairSide.position.set(side * 0.026, 0.175, -0.008);
     hairSide.rotation.z = side * -0.28;
     hairSide.rotation.x = -0.18;
-    headFrame.add(hairSide);
+    hairGroup.add(hairSide);
 
     // Swept back silver side locks tucked near ears (hugging skull, not protruding on cheeks)
     const templeLock = new THREE.Mesh(
@@ -720,7 +736,7 @@ export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
     templeLock.position.set(side * 0.118, 0.11, -0.015);
     templeLock.rotation.z = side * 0.16;
     templeLock.rotation.x = -0.12;
-    headFrame.add(templeLock);
+    hairGroup.add(templeLock);
   }
 
   const hairBack = new THREE.Mesh(
@@ -729,7 +745,7 @@ export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
   );
   hairBack.position.set(0, 0.165, -0.02);
   hairBack.rotation.x = -Math.PI * 0.45;
-  headFrame.add(hairBack);
+  hairGroup.add(hairBack);
 
   const hairBun = new THREE.Mesh(
     new THREE.SphereGeometry(0.074, 12, 10),
@@ -737,7 +753,7 @@ export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
   );
   hairBun.position.set(0, 0.195, -0.155);
   hairBun.castShadow = true;
-  headFrame.add(hairBun);
+  hairGroup.add(hairBun);
 
   // Wooden Knitting Needle / Hairpin skewering the bun
   const knittingNeedle = new THREE.Mesh(
@@ -747,14 +763,108 @@ export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
   knittingNeedle.position.set(0, 0.2, -0.16);
   knittingNeedle.rotation.z = Math.PI * 0.36;
   knittingNeedle.rotation.y = 0.25;
-  headFrame.add(knittingNeedle);
+  hairGroup.add(knittingNeedle);
 
   const needleBead = new THREE.Mesh(
     new THREE.SphereGeometry(0.011, 8, 8),
     brassWireMat,
   );
   needleBead.position.set(0.105, 0.245, -0.14);
-  headFrame.add(needleBead);
+  hairGroup.add(needleBead);
+
+  // Granny's Embroidered Hijab Cosmetic (Shop Item: 1 تختيمة)
+  const hijabGroup = new THREE.Group();
+  hijabGroup.visible = false;
+  headFrame.add(hijabGroup);
+
+  const hijabClothMat = new THREE.MeshStandardMaterial({
+    color: 0x261519,
+    roughness: 0.86,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const hijabUnderMat = new THREE.MeshStandardMaterial({
+    color: 0x160f11,
+    roughness: 0.78,
+    metalness: 0.05,
+  });
+  const hijabGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xc9a567,
+    roughness: 0.38,
+    metalness: 0.65,
+  });
+
+  // Forehead satin underscarf band cleanly above brows
+  const underCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.146, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.46),
+    hijabUnderMat,
+  );
+  underCap.position.set(0, 0.168, -0.008);
+  underCap.rotation.x = -0.35;
+  hijabGroup.add(underCap);
+
+  // Outer Hijab Hood Dome wrapping crown & back of head + bun volume underneath
+  const hijabHood = new THREE.Mesh(
+    new THREE.SphereGeometry(0.162, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.68),
+    hijabClothMat,
+  );
+  hijabHood.scale.set(0.98, 1.06, 1.06);
+  hijabHood.position.set(0, 0.158, -0.022);
+  hijabHood.rotation.x = -Math.PI * 0.42;
+  hijabHood.castShadow = true;
+  hijabGroup.add(hijabHood);
+
+  // Draped side folds framing cheeks & concealing ears/temples cleanly
+  for (const side of [-1, 1]) {
+    const sideFold = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.088, 0.24, 10),
+      hijabClothMat,
+    );
+    sideFold.scale.set(0.55, 1.0, 1.3);
+    sideFold.position.set(side * 0.118, 0.105, 0.015);
+    sideFold.rotation.z = side * -0.18;
+    sideFold.rotation.x = 0.08;
+    hijabGroup.add(sideFold);
+  }
+
+  // Face opening embroidered gold trim border & under-chin fold
+  const faceTrim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.125, 0.011, 8, 22, Math.PI * 1.48),
+    hijabGoldMat,
+  );
+  faceTrim.position.set(0, 0.132, 0.088);
+  faceTrim.rotation.z = -Math.PI * 0.24;
+  hijabGroup.add(faceTrim);
+
+  const chinFold = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.12, 0.152, 0.12, 16),
+    hijabClothMat,
+  );
+  chinFold.position.set(0, -0.005, 0.012);
+  hijabGroup.add(chinFold);
+
+  // Shoulder & Chest Khimar Drape attached to torso
+  const hijabDrapeGroup = new THREE.Group();
+  hijabDrapeGroup.visible = false;
+  torsoPivot.add(hijabDrapeGroup);
+
+  const chestDrape = new THREE.Mesh(
+    new THREE.ConeGeometry(0.31, 0.34, 18, 1, true),
+    hijabClothMat,
+  );
+  chestDrape.scale.set(1.06, 1.0, 0.86);
+  chestDrape.position.set(0, 0.48, 0.02);
+  chestDrape.castShadow = true;
+  hijabDrapeGroup.add(chestDrape);
+
+  const drapeHemTrim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.285, 0.008, 6, 24),
+    hijabGoldMat,
+  );
+  drapeHemTrim.rotation.x = Math.PI / 2;
+  drapeHemTrim.scale.set(1.06, 0.86, 1.0);
+  drapeHemTrim.position.set(0, 0.32, 0.02);
+  hijabDrapeGroup.add(drapeHemTrim);
 
   // 5. Left Arm (Cardigan Sleeve + Cuffed Forearm + Clawed Elderly Hand)
   const leftArmPivot = new THREE.Group();
@@ -889,6 +999,219 @@ export function buildGrannyModel(shadowMap: THREE.Texture): GrannyRig {
     batMesh,
     leftEye,
     rightEye,
+    hairGroup,
+    hijabGroup,
+    hijabDrapeGroup,
+  };
+}
+
+export function setGrannyHijab(rig: GrannyRig, equipped: boolean): void {
+  rig.hijabGroup.visible = equipped;
+  rig.hijabDrapeGroup.visible = equipped;
+  rig.hairGroup.visible = !equipped;
+}
+
+export function buildOnlinePeerModel(
+  displayName: string,
+  shadowMap: THREE.Texture,
+  skinId: PlayerSkinId = 'classic',
+): OnlinePeerRig {
+  const root = new THREE.Group();
+  root.add(createContactShadow(shadowMap, 0.48, 0.015));
+
+  const coatHex =
+    skinId === 'crimson'
+      ? 0x7c1622
+      : skinId === 'hazmat'
+        ? 0xd4a017
+        : skinId === 'shadow'
+          ? 0x16181f
+          : 0x263547;
+  const pantsHex =
+    skinId === 'hazmat'
+      ? 0xb5850c
+      : skinId === 'crimson'
+        ? 0x261114
+        : 0x15181e;
+
+  const coatMat = new THREE.MeshStandardMaterial({
+    color: coatHex,
+    roughness: skinId === 'hazmat' ? 0.48 : 0.78,
+    metalness: skinId === 'shadow' ? 0.18 : 0.05,
+  });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: skinId === 'shadow' ? 0xc0c6d0 : 0xd4b698,
+    roughness: 0.72,
+  });
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: pantsHex,
+    roughness: 0.85,
+  });
+  const lanternMat = new THREE.MeshStandardMaterial({
+    color: 0xfff3c4,
+    emissive: 0xffd166,
+    emissiveIntensity: 0.9,
+  });
+
+  // Legs
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.06, 0.78, 8), pantsMat);
+    leg.position.set(side * 0.1, 0.39, 0);
+    leg.castShadow = true;
+    root.add(leg);
+  }
+
+  // Jacket / Suit Torso
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.64, 12), coatMat);
+  torso.position.y = 1.08;
+  torso.castShadow = true;
+  root.add(torso);
+
+  // Skin-specific torso accents
+  if (skinId === 'crimson') {
+    const goldTrim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.185, 0.018, 6, 16),
+      new THREE.MeshStandardMaterial({ color: 0xe2b34f, roughness: 0.3, metalness: 0.85 }),
+    );
+    goldTrim.rotation.x = Math.PI / 2;
+    goldTrim.position.y = 1.38;
+    root.add(goldTrim);
+  } else if (skinId === 'hazmat') {
+    const tank = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.38, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0x2f3640, roughness: 0.5, metalness: 0.55 }),
+    );
+    tank.position.set(0, 1.12, 0.22);
+    root.add(tank);
+  } else if (skinId === 'shadow') {
+    const scarf = new THREE.Mesh(
+      new THREE.TorusGeometry(0.17, 0.036, 6, 16),
+      new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.8 }),
+    );
+    scarf.rotation.x = Math.PI / 2;
+    scarf.position.y = 1.4;
+    root.add(scarf);
+  }
+
+  // Arms
+  const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.56, 8), coatMat);
+  leftArm.position.set(-0.24, 1.08, 0);
+  root.add(leftArm);
+
+  const rightArm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.56, 8), coatMat);
+  rightArm.position.set(0.24, 1.08, -0.08);
+  rightArm.rotation.x = Math.PI * 0.38;
+  root.add(rightArm);
+
+  // Flashlight Bulb + Volumetric Cone
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), lanternMat);
+  bulb.position.set(0.24, 1.08, -0.34);
+  root.add(bulb);
+
+  const flashlightCone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.45, 1.6, 12, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe4a0,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  flashlightCone.rotation.x = Math.PI / 2;
+  flashlightCone.position.set(0.24, 1.06, -1.15);
+  root.add(flashlightCone);
+
+  // Head
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.54, 0);
+  root.add(headGroup);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), skinMat);
+  head.castShadow = true;
+  headGroup.add(head);
+
+  if (skinId === 'hazmat') {
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.11, 0.08),
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.7,
+        roughness: 0.18,
+        metalness: 0.4,
+      }),
+    );
+    visor.position.set(0, 0.01, -0.125);
+    headGroup.add(visor);
+  } else if (skinId === 'shadow') {
+    const mask = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, 0.15, 0.07),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.6 }),
+    );
+    mask.position.set(0, -0.02, -0.12);
+    headGroup.add(mask);
+  }
+
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.148, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    coatMat,
+  );
+  cap.position.y = 0.02;
+  headGroup.add(cap);
+
+  // Caged Distress Indicator Ring (shown when teammate is locked in basement prison cage)
+  const cageIndicator = new THREE.Group();
+  cageIndicator.visible = false;
+  const distressRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.45, 0.025, 6, 20),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+  );
+  distressRing.rotation.x = Math.PI / 2;
+  distressRing.position.y = 0.08;
+  cageIndicator.add(distressRing);
+  root.add(cageIndicator);
+
+  // Floating Name Tag Sprite above Companion
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(14, 11, 9, 0.78)';
+  ctx.fillRect(10, 8, 236, 48);
+  ctx.strokeStyle =
+    skinId === 'crimson'
+      ? 'rgba(239, 68, 68, 0.85)'
+      : skinId === 'hazmat'
+        ? 'rgba(250, 204, 21, 0.85)'
+        : skinId === 'shadow'
+          ? 'rgba(148, 163, 184, 0.85)'
+          : 'rgba(212, 162, 76, 0.75)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 8, 236, 48);
+  ctx.fillStyle = '#f3e9d6';
+  ctx.font = 'bold 26px Cairo, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(displayName.slice(0, 16), 128, 33);
+
+  const spriteTex = new THREE.CanvasTexture(canvas);
+  spriteTex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: spriteTex, transparent: true, depthTest: false }),
+  );
+  sprite.position.set(0, 1.92, 0);
+  sprite.scale.set(1.25, 0.32, 1);
+  root.add(sprite);
+
+  return {
+    root,
+    headGroup,
+    leftArm,
+    rightArm,
+    flashlightCone,
+    cageIndicator,
+    skinId,
   };
 }
 
@@ -1143,6 +1466,63 @@ export function buildItemModel(itemId: ItemId): THREE.Group {
     const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.05, 8), woodMat);
     cork.position.y = 0.37;
     g.add(cork);
+  } else if (itemId === 'car_battery') {
+    const casingMat = new THREE.MeshStandardMaterial({
+      color: 0x1b1e24,
+      roughness: 0.6,
+      metalness: 0.25,
+    });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.22), casingMat);
+    body.position.y = 0.11;
+    g.add(body);
+    const label = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.1, 0.23),
+      new THREE.MeshStandardMaterial({ color: 0xeab308, emissive: 0x854d0e, emissiveIntensity: 0.45 }),
+    );
+    label.position.y = 0.11;
+    g.add(label);
+    const posPost = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.05, 8), redGripMat);
+    posPost.position.set(-0.09, 0.24, 0);
+    g.add(posPost);
+    const negPost = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.05, 8), steelMat);
+    negPost.position.set(0.09, 0.24, 0);
+    g.add(negPost);
+  } else if (itemId === 'car_fuel') {
+    const canMat = new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      roughness: 0.48,
+      metalness: 0.2,
+    });
+    const can = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.16), canMat);
+    can.position.y = 0.17;
+    g.add(can);
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.27, 0.06, 0.17),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 }),
+    );
+    stripe.position.y = 0.17;
+    g.add(stripe);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.04), canMat);
+    handle.position.set(-0.03, 0.36, 0);
+    g.add(handle);
+    const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.12, 8), brassMat);
+    spout.position.set(0.09, 0.38, 0);
+    spout.rotation.z = -0.35;
+    g.add(spout);
+  } else if (itemId === 'car_key') {
+    const fob = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.03, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.3 }),
+    );
+    fob.position.set(-0.06, 0.03, 0);
+    g.add(fob);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.01, 6, 14), brassMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(-0.14, 0.03, 0);
+    g.add(ring);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.035), steelMat);
+    blade.position.set(0.06, 0.03, 0);
+    g.add(blade);
   } else {
     // Decoy Vase via LatheGeometry
     const pts = [

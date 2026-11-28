@@ -1,0 +1,541 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Catch-all default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 128
+        && id.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'photoURL',
+          'winsBalance',
+          'totalEscapes',
+          'bestTimeSeconds',
+          'ownedCosmetics',
+          'equippedHijab',
+          'equippedSpeedPerk',
+          'equippedBackpack',
+          'equippedStarterVase',
+          'equippedSkin',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'photoURL',
+          'winsBalance',
+          'totalEscapes',
+          'bestTimeSeconds',
+          'ownedCosmetics',
+          'equippedHijab',
+          'equippedSpeedPerk',
+          'equippedBackpack',
+          'equippedStarterVase',
+          'equippedSkin',
+          'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidString(data.displayName, 1, 40)
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.winsBalance is int
+        && data.winsBalance >= 0
+        && data.winsBalance <= 9999
+        && data.totalEscapes is int
+        && data.totalEscapes >= 0
+        && data.totalEscapes <= 9999
+        && data.bestTimeSeconds is int
+        && data.bestTimeSeconds >= 0
+        && data.bestTimeSeconds <= 86400
+        && data.ownedCosmetics is list
+        && data.ownedCosmetics.size() <= 10
+        && (
+          data.ownedCosmetics.size() == 0
+          || data.ownedCosmetics.hasOnly([
+            'hijab',
+            'perk_speed',
+            'perk_backpack',
+            'perk_starter_vase',
+            'skin_crimson',
+            'skin_hazmat',
+            'skin_shadow'
+          ])
+        )
+        && data.equippedHijab is bool
+        && (!data.equippedHijab || ('hijab' in data.ownedCosmetics))
+        && data.equippedSpeedPerk is bool
+        && (!data.equippedSpeedPerk || ('perk_speed' in data.ownedCosmetics))
+        && data.equippedBackpack is bool
+        && (!data.equippedBackpack || ('perk_backpack' in data.ownedCosmetics))
+        && data.equippedStarterVase is bool
+        && (!data.equippedStarterVase || ('perk_starter_vase' in data.ownedCosmetics))
+        && data.equippedSkin in ['classic', 'crimson', 'hazmat', 'shadow']
+        && (data.equippedSkin == 'classic' || (('skin_' + data.equippedSkin) in data.ownedCosmetics))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSingleShopPurchase(oldOwned, newOwned, itemId, cost, winDelta) {
+      return !(itemId in oldOwned)
+        && (itemId in newOwned)
+        && newOwned.size() == oldOwned.size() + 1
+        && newOwned.hasAll(oldOwned)
+        && winDelta == -cost;
+    }
+
+    function isValidUserEconomyTransition(oldData, newData) {
+      let winDelta = newData.winsBalance - oldData.winsBalance;
+      let escapeDelta = newData.totalEscapes - oldData.totalEscapes;
+      let sameOwned = newData.ownedCosmetics.size() == oldData.ownedCosmetics.size()
+        && newData.ownedCosmetics.hasAll(oldData.ownedCosmetics);
+      return (
+        // Standard profile / equip / bestTime update
+        (winDelta == 0 && escapeDelta == 0 && sameOwned)
+        // Recorded 1 escape completion (+1 تختيمة)
+        || (winDelta == 1 && escapeDelta == 1 && sameOwned)
+        // Exact single-item shop purchases
+        || (escapeDelta == 0 && isValidSingleShopPurchase(oldData.ownedCosmetics, newData.ownedCosmetics, 'hijab', 1, winDelta))
+        || (escapeDelta == 0 && isValidSingleShopPurchase(oldData.ownedCosmetics, newData.ownedCosmetics, 'perk_speed', 2, winDelta))
+        || (escapeDelta == 0 && isValidSingleShopPurchase(oldData.ownedCosmetics, newData.ownedCosmetics, 'perk_backpack', 3, winDelta))
+        || (escapeDelta == 0 && isValidSingleShopPurchase(oldData.ownedCosmetics, newData.ownedCosmetics, 'perk_starter_vase', 1, winDelta))
+        || (escapeDelta == 0 && isValidSingleShopPurchase(oldData.ownedCosmetics, newData.ownedCosmetics, 'skin_crimson', 1, winDelta))
+        || (escapeDelta == 0 && isValidSingleShopPurchase(oldData.ownedCosmetics, newData.ownedCosmetics, 'skin_hazmat', 2, winDelta))
+        || (escapeDelta == 0 && isValidSingleShopPurchase(oldData.ownedCosmetics, newData.ownedCosmetics, 'skin_shadow', 2, winDelta))
+      );
+    }
+
+    function isValidRoomShape(data, roomId) {
+      return data.keys().hasAll([
+          'roomId',
+          'roomCode',
+          'hostUid',
+          'hostName',
+          'difficulty',
+          'status',
+          'playerCount',
+          'maxPlayers',
+          'day',
+          'outcome',
+          'escapeRouteUsed',
+          'hostHijabEquipped',
+          'micEnabled',
+          'grannyX',
+          'grannyY',
+          'grannyZ',
+          'grannyYaw',
+          'grannyBehavior',
+          'grannyWalkPhase',
+          'grannyStunTimer',
+          'lockPlank',
+          'lockWire',
+          'lockPadlock',
+          'lockMaster',
+          'carBattery',
+          'carFueled',
+          'carKeyInserted',
+          'garageDoorOpen',
+          'missionFuse',
+          'missionSafe',
+          'missionCrate',
+          'missionClock',
+          'missionBoiler',
+          'missionChest',
+          'missionLore',
+          'openDoorIds',
+          'pickedItemIds',
+          'revealedItemIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId',
+          'roomCode',
+          'hostUid',
+          'hostName',
+          'difficulty',
+          'status',
+          'playerCount',
+          'maxPlayers',
+          'day',
+          'outcome',
+          'escapeRouteUsed',
+          'hostHijabEquipped',
+          'micEnabled',
+          'grannyX',
+          'grannyY',
+          'grannyZ',
+          'grannyYaw',
+          'grannyBehavior',
+          'grannyWalkPhase',
+          'grannyStunTimer',
+          'lockPlank',
+          'lockWire',
+          'lockPadlock',
+          'lockMaster',
+          'carBattery',
+          'carFueled',
+          'carKeyInserted',
+          'garageDoorOpen',
+          'missionFuse',
+          'missionSafe',
+          'missionCrate',
+          'missionClock',
+          'missionBoiler',
+          'missionChest',
+          'missionLore',
+          'openDoorIds',
+          'pickedItemIds',
+          'revealedItemIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.roomId == roomId
+        && isValidString(data.roomCode, 4, 12)
+        && isValidString(data.hostUid, 3, 128)
+        && isValidString(data.hostName, 1, 40)
+        && data.difficulty in ['easy', 'normal', 'hard', 'nightmare']
+        && data.status in ['waiting', 'playing', 'finished']
+        && data.playerCount is int
+        && data.playerCount >= 1
+        && data.maxPlayers is int
+        && data.maxPlayers >= 2
+        && data.maxPlayers <= 4
+        && data.playerCount <= data.maxPlayers
+        && data.day is int
+        && data.day >= 1
+        && data.day <= 5
+        && data.outcome in ['none', 'escaped', 'caught_final']
+        && data.escapeRouteUsed in ['none', 'door', 'car']
+        && data.hostHijabEquipped is bool
+        && data.micEnabled is bool
+        && data.grannyX is number
+        && data.grannyY is number
+        && data.grannyZ is number
+        && data.grannyYaw is number
+        && data.grannyBehavior in ['patrol', 'investigate', 'chase', 'attack_windup', 'stunned']
+        && data.grannyWalkPhase is number
+        && data.grannyStunTimer is number
+        && data.lockPlank is bool
+        && data.lockWire is bool
+        && data.lockPadlock is bool
+        && data.lockMaster is bool
+        && data.carBattery is bool
+        && data.carFueled is bool
+        && data.carKeyInserted is bool
+        && data.garageDoorOpen is bool
+        && data.missionFuse is bool
+        && data.missionSafe is bool
+        && data.missionCrate is bool
+        && data.missionClock is bool
+        && data.missionBoiler is bool
+        && data.missionChest is bool
+        && data.missionLore is bool
+        && data.openDoorIds is list
+        && data.openDoorIds.size() <= 30
+        && (data.openDoorIds.size() == 0 || (data.openDoorIds[0] is string && data.openDoorIds[0].size() <= 40))
+        && data.pickedItemIds is list
+        && data.pickedItemIds.size() <= 20
+        && (data.pickedItemIds.size() == 0 || (data.pickedItemIds[0] is string && data.pickedItemIds[0].size() <= 40))
+        && data.revealedItemIds is list
+        && data.revealedItemIds.size() <= 20
+        && (data.revealedItemIds.size() == 0 || (data.revealedItemIds[0] is string && data.revealedItemIds[0].size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoomPlayer(data, roomId, playerId) {
+      return data.keys().hasAll([
+          'roomId',
+          'uid',
+          'displayName',
+          'x',
+          'y',
+          'z',
+          'yaw',
+          'isCrouching',
+          'isHidden',
+          'flashlightOn',
+          'heldItem',
+          'skinId',
+          'isCaged',
+          'isDowned',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId',
+          'uid',
+          'displayName',
+          'x',
+          'y',
+          'z',
+          'yaw',
+          'isCrouching',
+          'isHidden',
+          'flashlightOn',
+          'heldItem',
+          'skinId',
+          'isCaged',
+          'isDowned',
+          'updatedAt'
+        ])
+        && data.roomId == roomId
+        && data.uid == playerId
+        && isValidString(data.displayName, 1, 40)
+        && data.x is number
+        && data.y is number
+        && data.z is number
+        && data.yaw is number
+        && data.isCrouching is bool
+        && data.isHidden is bool
+        && data.flashlightOn is bool
+        && data.heldItem is string
+        && data.heldItem.size() <= 32
+        && data.skinId in ['classic', 'crimson', 'hazmat', 'shadow']
+        && data.isCaged is bool
+        && data.isDowned is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoomEvent(data, roomId) {
+      return data.keys().hasAll(['roomId', 'senderUid', 'senderName', 'type', 'targetId', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'senderUid', 'senderName', 'type', 'targetId', 'createdAt'])
+        && data.roomId == roomId
+        && data.senderUid == request.auth.uid
+        && isValidString(data.senderName, 1, 40)
+        && data.type in ['door', 'unlock', 'mission', 'pickup', 'stun', 'escape', 'car_step', 'rescue', 'ping']
+        && data.targetId is string
+        && data.targetId.size() <= 64
+        && data.createdAt == request.time;
+    }
+
+    function isValidRoomSignal(data, roomId) {
+      return data.keys().hasAll(['roomId', 'senderUid', 'targetUid', 'kind', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'senderUid', 'targetUid', 'kind', 'payload', 'createdAt'])
+        && data.roomId == roomId
+        && data.senderUid == request.auth.uid
+        && isValidId(data.targetUid)
+        && data.targetUid != request.auth.uid
+        && data.kind in ['offer', 'answer', 'ice']
+        && isValidString(data.payload, 2, 8000)
+        && data.createdAt == request.time;
+    }
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && request.auth.uid == userId
+        && isValidId(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && request.resource.data.winsBalance == 0
+        && request.resource.data.totalEscapes == 0
+        && request.resource.data.bestTimeSeconds == 0
+        && request.resource.data.ownedCosmetics.size() == 0
+        && request.resource.data.equippedHijab == false
+        && request.resource.data.equippedSpeedPerk == false
+        && request.resource.data.equippedBackpack == false
+        && request.resource.data.equippedStarterVase == false
+        && request.resource.data.equippedSkin == 'classic';
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'photoURL',
+          'winsBalance',
+          'totalEscapes',
+          'bestTimeSeconds',
+          'ownedCosmetics',
+          'equippedHijab',
+          'equippedSpeedPerk',
+          'equippedBackpack',
+          'equippedStarterVase',
+          'equippedSkin',
+          'updatedAt'
+        ])
+        && isValidUserEconomyTransition(resource.data, request.resource.data);
+      allow delete: if false;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isVerifiedUser() && isValidId(roomId);
+      allow list: if isVerifiedUser() && resource.data.status == 'waiting';
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoomShape(request.resource.data, roomId)
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.playerCount == 1
+        && request.resource.data.outcome == 'none'
+        && request.resource.data.escapeRouteUsed == 'none'
+        && request.resource.data.createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && resource.data.status != 'finished'
+        && isValidRoomShape(request.resource.data, roomId)
+        && request.resource.data.roomId == resource.data.roomId
+        && request.resource.data.roomCode == resource.data.roomCode
+        && request.resource.data.hostUid == resource.data.hostUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          // Host authoritative updates (start game, sync world, toggle micEnabled, finish)
+          (
+            request.auth.uid == resource.data.hostUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status',
+              'playerCount',
+              'day',
+              'outcome',
+              'escapeRouteUsed',
+              'hostHijabEquipped',
+              'micEnabled',
+              'grannyX',
+              'grannyY',
+              'grannyZ',
+              'grannyYaw',
+              'grannyBehavior',
+              'grannyWalkPhase',
+              'grannyStunTimer',
+              'lockPlank',
+              'lockWire',
+              'lockPadlock',
+              'lockMaster',
+              'carBattery',
+              'carFueled',
+              'carKeyInserted',
+              'garageDoorOpen',
+              'missionFuse',
+              'missionSafe',
+              'missionCrate',
+              'missionClock',
+              'missionBoiler',
+              'missionChest',
+              'missionLore',
+              'openDoorIds',
+              'pickedItemIds',
+              'revealedItemIds',
+              'updatedAt'
+            ])
+          )
+          // Peer joining or leaving lobby/game
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['playerCount', 'updatedAt'])
+            && (
+              request.resource.data.playerCount == resource.data.playerCount + 1
+              || request.resource.data.playerCount == resource.data.playerCount - 1
+            )
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(roomId)
+        && resource.data.hostUid == request.auth.uid
+        && resource.data.status == 'waiting';
+
+      match /players/{playerId} {
+        allow get: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+        allow list: if isVerifiedUser() && resource.data.roomId == roomId;
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(playerId)
+          && request.auth.uid == playerId
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && isValidRoomPlayer(request.resource.data, roomId, playerId);
+        allow update: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(playerId)
+          && request.auth.uid == playerId
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'displayName',
+            'x',
+            'y',
+            'z',
+            'yaw',
+            'isCrouching',
+            'isHidden',
+            'flashlightOn',
+            'heldItem',
+            'skinId',
+            'isCaged',
+            'isDowned',
+            'updatedAt'
+          ])
+          && isValidRoomPlayer(request.resource.data, roomId, playerId);
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && (
+            request.auth.uid == playerId
+            || get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid
+          );
+      }
+
+      match /events/{eventId} {
+        allow get: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(eventId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid));
+        allow list: if isVerifiedUser() && resource.data.roomId == roomId;
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(eventId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid))
+          && get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'finished'
+          && isValidRoomEvent(request.resource.data, roomId);
+        allow update, delete: if false;
+      }
+
+      match /signals/{signalId} {
+        allow get: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(signalId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid))
+          && (resource.data.targetUid == request.auth.uid || resource.data.senderUid == request.auth.uid);
+        allow list: if isVerifiedUser()
+          && resource.data.roomId == roomId
+          && resource.data.targetUid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(signalId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid))
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.resource.data.targetUid))
+          && get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'finished'
+          && get(/databases/$(database)/documents/rooms/$(roomId)).data.micEnabled == true
+          && isValidRoomSignal(request.resource.data, roomId);
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(signalId)
+          && (resource.data.targetUid == request.auth.uid || resource.data.senderUid == request.auth.uid);
+      }
+    }
+  }
+}

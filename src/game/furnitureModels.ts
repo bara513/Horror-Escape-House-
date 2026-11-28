@@ -20,6 +20,12 @@ export interface MissionPropRigs {
   boilerSteamMesh: THREE.Mesh;
   chestLidPivot: THREE.Group;
   loreNoteMesh: THREE.Mesh;
+  cageDoorPivot: THREE.Group;
+  cagePadlockMat: THREE.MeshStandardMaterial;
+  garageShutterGroup: THREE.Group;
+  garageSwitchLedMat: THREE.MeshStandardMaterial;
+  carHeadlightMat: THREE.MeshStandardMaterial;
+  carHoodPivot: THREE.Group;
 }
 
 export interface ManorBuildResult {
@@ -854,15 +860,48 @@ export function buildManorFurniture(
     desk.add(flame);
     scene.add(desk);
 
-    // Grim iron torture cage bars in SW corner
+    // Enclosed Iron Prisoner Cage (North & South side bars + Animated East Gate at x = -9.85)
     const cage = new THREE.Group();
-    cage.position.set(-11.2, BASEMENT_Y, 5.5);
-    for (let i = 0; i < 6; i++) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 3.2, 6), ironMat);
-      bar.position.set(0, 1.6, i * 0.48 - 1.2);
-      cage.add(bar);
+    cage.position.set(-10.85, BASEMENT_Y, 5.5);
+    for (const sideZ of [-1.15, 1.15]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.1, 0.08), ironMat);
+      rail.position.set(0, 2.95, sideZ);
+      cage.add(rail);
+      for (let bx = -0.9; bx <= 0.9; bx += 0.45) {
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 3.0, 6), ironMat);
+        bar.position.set(bx, 1.5, sideZ);
+        cage.add(bar);
+      }
     }
     scene.add(cage);
+  }
+
+  // Animated Prison Cage Front Gate (at x = -9.85, z = 4.35..6.65)
+  const cageDoorPivot = new THREE.Group();
+  cageDoorPivot.position.set(-9.85, BASEMENT_Y, 4.35);
+  const cagePadlockMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.3,
+    roughness: 0.35,
+    metalness: 0.85,
+  });
+  {
+    const gateTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 2.3), ironMat);
+    gateTop.position.set(0, 2.95, 1.15);
+    cageDoorPivot.add(gateTop);
+    const gateBot = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 2.3), ironMat);
+    gateBot.position.set(0, 0.12, 1.15);
+    cageDoorPivot.add(gateBot);
+    for (let bz = 0.15; bz <= 2.15; bz += 0.33) {
+      const vBar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.9, 6), ironMat);
+      vBar.position.set(0, 1.5, bz);
+      cageDoorPivot.add(vBar);
+    }
+    const padlock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.14), cagePadlockMat);
+    padlock.position.set(0.05, 1.25, 2.05);
+    cageDoorPivot.add(padlock);
+    scene.add(cageDoorPivot);
   }
 
   // Boiler Furnace Unit + Spinning Steam Valve Rig + Escaping Steam Cone (NE Basement)
@@ -943,6 +982,194 @@ export function buildManorFurniture(
     scene.add(chest);
   }
 
+  // =========================================================================
+  // EAST GARAGE WING (x: 12..20, z: -3..12) + VINTAGE ESCAPE SEDAN & SHUTTER
+  // =========================================================================
+  const garageShutterGroup = new THREE.Group();
+  const garageSwitchLedMat = new THREE.MeshStandardMaterial({
+    color: 0xff2e2e,
+    emissive: 0xff2222,
+    emissiveIntensity: 1.8,
+    roughness: 0.25,
+  });
+  const carHeadlightMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xfde68a,
+    emissiveIntensity: 0.05,
+    roughness: 0.2,
+  });
+  const carHoodPivot = new THREE.Group();
+
+  {
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0x35373a,
+      bumpMap: textures.woodFloorBump,
+      bumpScale: 0.02,
+      roughness: 0.92,
+      metalness: 0.08,
+    });
+    const oilStainMat = new THREE.MeshStandardMaterial({
+      color: 0x16171a,
+      roughness: 0.45,
+      metalness: 0.2,
+    });
+    const garageCeilMat = new THREE.MeshStandardMaterial({
+      color: 0x262422,
+      map: textures.ceilingMap,
+      roughness: 0.95,
+    });
+
+    // Concrete Garage Floor & Ceiling Roof
+    const gFloor = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 15.2), concreteMat);
+    gFloor.rotation.x = -Math.PI / 2;
+    gFloor.position.set(16.0, 0.01, 4.5);
+    gFloor.receiveShadow = true;
+    scene.add(gFloor);
+
+    const gOil = new THREE.Mesh(new THREE.CircleGeometry(1.4, 16), oilStainMat);
+    gOil.rotation.x = -Math.PI / 2;
+    gOil.position.set(16.2, 0.018, 5.4);
+    scene.add(gOil);
+
+    const gCeil = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 15.4), garageCeilMat);
+    gCeil.rotation.x = Math.PI / 2;
+    gCeil.position.set(16.0, WALL_HEIGHT, 4.5);
+    scene.add(gCeil);
+
+    // Outdoor Gravel Driveway leading South from Garage Shutter
+    const driveway = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.8, 18),
+      new THREE.MeshStandardMaterial({ color: 0x232528, roughness: 0.96 }),
+    );
+    driveway.rotation.x = -Math.PI / 2;
+    driveway.position.set(16.2, -0.02, 21.0);
+    scene.add(driveway);
+
+    // Garage Tool Bench against East wall
+    const gBench = new THREE.Group();
+    gBench.position.set(19.15, 0, 0);
+    const gTop = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.09, 3.4), oakWood);
+    gTop.position.y = 0.86;
+    gBench.add(gTop);
+    const gBase = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.82, 3.2), ironMat);
+    gBase.position.y = 0.41;
+    gBench.add(gBase);
+    scene.add(gBench);
+
+    // Vintage Horror Escape Sedan at (16.2, 0, 5.4), facing +Z toward Shutter
+    const car = new THREE.Group();
+    car.position.set(16.2, 0, 5.4);
+    car.add(createContactShadow(shadowMap, 2.2, 0.02));
+
+    const carPaintMat = new THREE.MeshStandardMaterial({
+      color: 0x3b4d3e, // Faded 1970s moss sedan
+      roughness: 0.56,
+      metalness: 0.42,
+    });
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xbec5cc,
+      roughness: 0.25,
+      metalness: 0.92,
+    });
+    const tireMat = new THREE.MeshStandardMaterial({
+      color: 0x161618,
+      roughness: 0.88,
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x18222a,
+      roughness: 0.2,
+      metalness: 0.5,
+    });
+
+    // Lower Chassis & Cabin
+    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 4.35), carPaintMat);
+    lowerBody.position.y = 0.62;
+    lowerBody.castShadow = true;
+    car.add(lowerBody);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.65, 2.15), carPaintMat);
+    cabin.position.set(0, 1.28, -0.35);
+    cabin.castShadow = true;
+    car.add(cabin);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.48, 2.2), glassMat);
+    windshield.position.set(0, 1.28, -0.35);
+    car.add(windshield);
+
+    // Front Hood Pivot (raises subtly if battery not installed yet, closes flush once battery ready)
+    carHoodPivot.position.set(0, 0.98, 0.75);
+    const hoodMesh = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.08, 1.38), carPaintMat);
+    hoodMesh.position.set(0, 0.02, 0.69);
+    carHoodPivot.add(hoodMesh);
+    carHoodPivot.rotation.x = -0.38;
+    car.add(carHoodPivot);
+
+    // Chrome Front & Rear Bumpers + Headlights (facing +Z)
+    for (const bz of [-2.22, 2.22]) {
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.18, 0.14), chromeMat);
+      bumper.position.set(0, 0.42, bz);
+      car.add(bumper);
+    }
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.28, 0.08), chromeMat);
+    grille.position.set(0, 0.66, 2.18);
+    car.add(grille);
+
+    for (const hx of [-0.74, 0.74]) {
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12), carHeadlightMat);
+      lamp.rotation.x = Math.PI / 2;
+      lamp.position.set(hx, 0.72, 2.18);
+      car.add(lamp);
+    }
+
+    // 4 Rubber Tires + Chrome Hubcaps
+    for (const [wx, wz] of [
+      [-1.06, -1.35],
+      [1.06, -1.35],
+      [-1.06, 1.35],
+      [1.06, 1.35],
+    ]) {
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 14), tireMat);
+      tire.rotation.z = Math.PI / 2;
+      tire.position.set(wx, 0.36, wz);
+      car.add(tire);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.26, 10), chromeMat);
+      hub.rotation.z = Math.PI / 2;
+      hub.position.set(wx, 0.36, wz);
+      car.add(hub);
+    }
+    scene.add(car);
+
+    // Rolling Metal Garage Shutter Door at x = 16.2, z = 11.85
+    garageShutterGroup.position.set(16.2, 0, 11.85);
+    const shutterMat = new THREE.MeshStandardMaterial({
+      color: 0x4b5259,
+      roughness: 0.48,
+      metalness: 0.75,
+    });
+    for (let sy = 0.25; sy <= 2.95; sy += 0.34) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(4.55, 0.3, 0.14), shutterMat);
+      slat.position.y = sy;
+      garageShutterGroup.add(slat);
+    }
+    scene.add(garageShutterGroup);
+
+    // Wall Garage Shutter Switch at (13.3, 1.25, 11.45)
+    const sw = new THREE.Group();
+    sw.position.set(13.3, 1.25, 11.45);
+    const swBox = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.14), ironMat);
+    sw.add(swBox);
+    const swLed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), garageSwitchLedMat);
+    swLed.position.set(0, 0.1, -0.09);
+    sw.add(swLed);
+    const swBtn = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.1, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4 }),
+    );
+    swBtn.position.set(0, -0.06, -0.09);
+    sw.add(swBtn);
+    scene.add(sw);
+  }
+
   return {
     fireLight,
     emberMesh,
@@ -957,6 +1184,12 @@ export function buildManorFurniture(
       boilerSteamMesh,
       chestLidPivot,
       loreNoteMesh,
+      cageDoorPivot,
+      cagePadlockMat,
+      garageShutterGroup,
+      garageSwitchLedMat,
+      carHeadlightMat,
+      carHoodPivot,
     },
   };
 }

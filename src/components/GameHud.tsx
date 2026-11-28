@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ITEM_CATALOG } from '../game/houseLayout';
-import type { HudSnapshot } from '../game/types';
+import { ITEM_CATALOG, QUICK_PING_META } from '../game/houseLayout';
+import type { EscapeRouteId, HudSnapshot, QuickPingId } from '../game/types';
+import type { VoiceStateSnapshot } from '../services/voiceChat';
 import { ItemSvgIcon, LockSocketIcon } from './ItemIcons';
 import { MobileControls } from './MobileControls';
 
@@ -8,8 +9,18 @@ interface GameHudProps {
   hud: HudSnapshot;
   isMuted: boolean;
   showMobileControls: boolean;
+  onlineRoomCode?: string | null;
+  onlinePeerCount?: number;
+  isRoomHost?: boolean;
+  roomMicEnabled?: boolean;
+  voiceState?: VoiceStateSnapshot;
+  remotePingAlert?: { senderName: string; labelAr: string; colorHex: string } | null;
   onToggleMobileControls: () => void;
   onToggleMute: () => void;
+  onToggleRoomMic?: () => void;
+  onToggleLocalMicMute?: () => void;
+  onQuickPing?: (pingId: QuickPingId) => void;
+  onSelectRoute?: (route: EscapeRouteId) => void;
   onPause: () => void;
   onRestart: () => void;
   onVirtualMove: (fwd: number, right: number) => void;
@@ -35,12 +46,45 @@ function getDay5StoryCaption(progress: number): string {
   return 'انتهت محاولاتك الخمس... الضربة القاضية!';
 }
 
+function CarStepChip({ label, done }: { label: string; done: boolean }) {
+  return (
+    <div
+      className="px-1.5 sm:px-2 py-1 rounded border text-[10px] font-extrabold leading-none flex items-center gap-1"
+      style={{
+        backgroundColor: done ? 'rgba(18, 42, 26, 0.85)' : 'rgba(20, 16, 14, 0.85)',
+        borderColor: done ? 'rgba(74, 222, 128, 0.6)' : 'rgba(130, 108, 86, 0.4)',
+        color: done ? '#86efac' : '#e7decb',
+      }}
+    >
+      <span>{done ? '✓' : '○'}</span>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+const PING_BUTTON_ORDER: QuickPingId[] = [
+  'granny_here',
+  'found_key',
+  'need_help',
+  'rescue_me',
+];
+
 export function GameHud({
   hud,
   isMuted,
   showMobileControls,
+  onlineRoomCode,
+  onlinePeerCount = 1,
+  isRoomHost = false,
+  roomMicEnabled = false,
+  voiceState,
+  remotePingAlert,
   onToggleMobileControls,
   onToggleMute,
+  onToggleRoomMic,
+  onToggleLocalMicMute,
+  onQuickPing,
+  onSelectRoute,
   onPause,
   onRestart,
   onVirtualMove,
@@ -75,7 +119,7 @@ export function GameHud({
         />
       )}
 
-      {/* 3D Jumpscare Crimson Edge Frame (keeps center clear to reveal close-up 3D Granny) */}
+      {/* 3D Jumpscare Crimson Edge Frame */}
       {hud.jumpscareActive && (
         <div
           data-testid="hud-jumpscare-fx"
@@ -96,13 +140,26 @@ export function GameHud({
         />
       )}
 
+      {/* Caged Prisoner Bars Border Vignette */}
+      {hud.isCaged && !inCinematicOverlay && (
+        <div
+          data-testid="hud-caged-bars"
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            background:
+              'repeating-linear-gradient(90deg, rgba(12,10,9,0.52) 0px, rgba(12,10,9,0.52) 10px, transparent 10px, transparent 96px)',
+            boxShadow: 'inset 0 0 120px 24px rgba(194, 65, 12, 0.65)',
+          }}
+        />
+      )}
+
       {/* Standard Gameplay HUD */}
       {!hud.jumpscareActive && !hud.day5CutsceneActive && (
         <>
           {/* Top Perimeter Clusters + Flow-Positioned Banner */}
           <div className="flex flex-col p-2 sm:p-4 md:p-5 gap-1.5">
             <div className="flex items-start justify-between gap-2">
-              {/* Top-Right (RTL Start): Day, Timer, Current Floor & 4 Lock Sockets */}
+              {/* Top-Right (RTL Start): Day, Timer, Current Floor & Route Progress */}
               <div className="flex flex-col gap-1 sm:gap-1.5 min-w-0 shrink">
                 <div
                   className="flex items-center gap-1.5 sm:gap-3 px-2 sm:px-3.5 py-1 sm:py-1.5 rounded border w-fit"
@@ -146,13 +203,72 @@ export function GameHud({
                   </div>
                 </div>
 
-                {/* 4 Front-Door Lock Progress Sockets */}
-                <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
-                  <LockSocketIcon lockId="plank" locked={hud.locks.plank} />
-                  <LockSocketIcon lockId="wire" locked={hud.locks.wire} />
-                  <LockSocketIcon lockId="padlock" locked={hud.locks.padlock} />
-                  <LockSocketIcon lockId="master" locked={hud.locks.master} />
+                {/* Escape Route Selector Pill (Main Door vs Garage Sedan) */}
+                <div className="flex items-center gap-1 pointer-events-auto flex-wrap">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="route-btn-door"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSelectRoute?.('door');
+                    }}
+                    className="px-2 py-0.5 rounded border text-[10px] sm:text-[11px] font-extrabold cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        hud.preferredRoute === 'door'
+                          ? 'rgba(138, 28, 28, 0.92)'
+                          : 'rgba(15, 12, 10, 0.8)',
+                      borderColor:
+                        hud.preferredRoute === 'door'
+                          ? '#d4a24c'
+                          : 'rgba(130, 108, 86, 0.35)',
+                      color: hud.preferredRoute === 'door' ? '#fef3c7' : '#a99880',
+                    }}
+                  >
+                    الباب الرئيسي
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="route-btn-car"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSelectRoute?.('car');
+                    }}
+                    className="px-2 py-0.5 rounded border text-[10px] sm:text-[11px] font-extrabold cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        hud.preferredRoute === 'car'
+                          ? 'rgba(138, 28, 28, 0.92)'
+                          : 'rgba(15, 12, 10, 0.8)',
+                      borderColor:
+                        hud.preferredRoute === 'car'
+                          ? '#d4a24c'
+                          : 'rgba(130, 108, 86, 0.35)',
+                      color: hud.preferredRoute === 'car' ? '#fef3c7' : '#a99880',
+                    }}
+                  >
+                    سيارة الكراج
+                  </button>
                 </div>
+
+                {/* Active Route Progress Sockets */}
+                {hud.preferredRoute === 'door' ? (
+                  <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                    <LockSocketIcon lockId="plank" locked={hud.locks.plank} />
+                    <LockSocketIcon lockId="wire" locked={hud.locks.wire} />
+                    <LockSocketIcon lockId="padlock" locked={hud.locks.padlock} />
+                    <LockSocketIcon lockId="master" locked={hud.locks.master} />
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                    <CarStepChip label="بطارية" done={hud.car.batteryInstalled} />
+                    <CarStepChip label="بنزين" done={hud.car.fueled} />
+                    <CarStepChip label="مفتاح" done={hud.car.keyInserted} />
+                    <CarStepChip label="البوابة" done={hud.car.garageDoorOpen} />
+                  </div>
+                )}
               </div>
 
               {/* Top-Left (RTL End): Missions Toggle + Compact Utility Square Buttons */}
@@ -280,6 +396,79 @@ export function GameHud({
                   </button>
                 </div>
 
+                {/* Online Room Status + Host & Player Voice Mic Controls */}
+                {onlineRoomCode && (
+                  <div className="flex flex-col items-end gap-1">
+                    <div
+                      className="px-2.5 py-0.5 sm:py-1 rounded border text-[10px] sm:text-[11px] font-extrabold"
+                      style={{
+                        backgroundColor: 'rgba(18, 28, 42, 0.9)',
+                        borderColor: 'rgba(147, 197, 253, 0.5)',
+                        color: '#bae6fd',
+                      }}
+                    >
+                      أونلاين ({onlineRoomCode}) · {onlinePeerCount} لاعبين
+                    </div>
+
+                    <div className="flex items-center gap-1 flex-wrap justify-end">
+                      {roomMicEnabled ? (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          data-testid="hud-local-mic-btn"
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            onToggleLocalMicMute?.();
+                          }}
+                          className="px-2 py-0.5 rounded border text-[10px] font-extrabold cursor-pointer"
+                          style={{
+                            backgroundColor: voiceState?.micMutedByUser
+                              ? 'rgba(60, 20, 20, 0.9)'
+                              : 'rgba(16, 52, 32, 0.92)',
+                            borderColor: voiceState?.micMutedByUser ? '#f87171' : '#4ade80',
+                            color: '#fdf6ea',
+                          }}
+                        >
+                          {voiceState?.micMutedByUser ? 'مايكك: مكتوم' : 'مايكك: مفتوح'}
+                        </button>
+                      ) : (
+                        <span
+                          className="px-2 py-0.5 rounded border text-[10px] font-bold"
+                          style={{
+                            backgroundColor: 'rgba(28, 18, 16, 0.85)',
+                            borderColor: 'rgba(185, 28, 28, 0.45)',
+                            color: '#fca5a5',
+                          }}
+                        >
+                          المايك ملغي من المضيف
+                        </span>
+                      )}
+
+                      {isRoomHost && onToggleRoomMic && (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          data-testid="hud-host-mic-btn"
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            onToggleRoomMic();
+                          }}
+                          className="px-2 py-0.5 rounded border text-[10px] font-extrabold cursor-pointer"
+                          style={{
+                            backgroundColor: roomMicEnabled
+                              ? 'rgba(127, 29, 29, 0.92)'
+                              : 'rgba(22, 101, 52, 0.92)',
+                            borderColor: '#d4a24c',
+                            color: '#fdf6ea',
+                          }}
+                        >
+                          {roomMicEnabled ? 'إلغاء مايك الروم' : 'تفعيل مايك الروم'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {hud.grannyStunSeconds > 0 && (
                   <div
                     className="px-2.5 py-0.5 sm:py-1 rounded border text-[10px] sm:text-[11px] font-extrabold tabular-nums"
@@ -295,25 +484,92 @@ export function GameHud({
               </div>
             </div>
 
-            {/* Flow-positioned Contextual Banner / Active Mission Hint */}
-            {!hud.dayTransitionActive && !hud.readingLore && !missionsOpen && (hud.bannerMessage || hud.activeMissionHintAr) && (
-              <div className="flex justify-center lg:fixed lg:top-4 lg:left-1/2 lg:-translate-x-1/2 lg:max-w-md pointer-events-none">
+            {/* Online Caged / Rescue / Ping Alerts */}
+            {hud.isCaged && !inCinematicOverlay && (
+              <div className="flex justify-center pointer-events-none">
                 <div
-                  className="max-w-[94vw] lg:max-w-md px-3 py-1 rounded border text-[11px] sm:text-xs font-bold text-center truncate"
+                  data-testid="hud-caged-banner"
+                  className="px-4 py-1.5 rounded border text-xs sm:text-sm font-black text-center"
                   style={{
-                    backgroundColor: hud.bannerMessage
-                      ? 'rgba(28, 16, 13, 0.92)'
-                      : 'rgba(15, 12, 10, 0.8)',
-                    borderColor: hud.bannerMessage
-                      ? 'rgba(212, 162, 76, 0.65)'
-                      : 'rgba(130, 108, 86, 0.35)',
-                    color: hud.bannerMessage ? '#fdf3dc' : '#d6c7ad',
+                    backgroundColor: 'rgba(84, 18, 12, 0.94)',
+                    borderColor: '#fb923c',
+                    color: '#ffedd5',
                   }}
                 >
-                  {hud.bannerMessage || hud.activeMissionHintAr}
+                  أنت محتجز في زنزانة القبو! متبقي {hud.cagedRemaining}ث — اضغط [4] لطلب
+                  النجدة من زملائك!
                 </div>
               </div>
             )}
+
+            {hud.isDowned && !inCinematicOverlay && (
+              <div className="flex justify-center pointer-events-none">
+                <div
+                  className="px-4 py-1.5 rounded border text-xs sm:text-sm font-black text-center"
+                  style={{
+                    backgroundColor: 'rgba(30, 10, 10, 0.92)',
+                    borderColor: '#ef4444',
+                    color: '#fecaca',
+                  }}
+                >
+                  نفد وقت الزنزانة — انتظر إنقاذ زملائك أو هروبهم لإنهاء الجولة
+                </div>
+              </div>
+            )}
+
+            {!hud.isCaged && hud.anyTeammateCaged && !inCinematicOverlay && (
+              <div className="flex justify-center pointer-events-none">
+                <div
+                  className="px-4 py-1 rounded border text-xs font-black text-center"
+                  style={{
+                    backgroundColor: 'rgba(124, 45, 18, 0.92)',
+                    borderColor: '#fdba74',
+                    color: '#fff7ed',
+                  }}
+                >
+                  زميلك محبوس في زنزانة القبو — انزل للقبو واضغط [E] لتحريره!
+                </div>
+              </div>
+            )}
+
+            {remotePingAlert && !inCinematicOverlay && (
+              <div className="flex justify-center pointer-events-none">
+                <div
+                  className="px-3.5 py-1 rounded border text-xs font-extrabold"
+                  style={{
+                    backgroundColor: 'rgba(12, 14, 20, 0.92)',
+                    borderColor: remotePingAlert.colorHex,
+                    color: '#f8fafc',
+                  }}
+                >
+                  {remotePingAlert.senderName}: {remotePingAlert.labelAr}
+                </div>
+              </div>
+            )}
+
+            {/* Flow-positioned Contextual Banner / Active Mission Hint */}
+            {!hud.dayTransitionActive &&
+              !hud.readingLore &&
+              !missionsOpen &&
+              !hud.isCaged &&
+              (hud.bannerMessage || hud.activeMissionHintAr) && (
+                <div className="flex justify-center lg:fixed lg:top-4 lg:left-1/2 lg:-translate-x-1/2 lg:max-w-md pointer-events-none">
+                  <div
+                    className="max-w-[94vw] lg:max-w-md px-3 py-1 rounded border text-[11px] sm:text-xs font-bold text-center truncate"
+                    style={{
+                      backgroundColor: hud.bannerMessage
+                        ? 'rgba(28, 16, 13, 0.92)'
+                        : 'rgba(15, 12, 10, 0.8)',
+                      borderColor: hud.bannerMessage
+                        ? 'rgba(212, 162, 76, 0.65)'
+                        : 'rgba(130, 108, 86, 0.35)',
+                      color: hud.bannerMessage ? '#fdf3dc' : '#d6c7ad',
+                    }}
+                  >
+                    {hud.bannerMessage || hud.activeMissionHintAr}
+                  </div>
+                </div>
+              )}
           </div>
 
           {/* Expandable Missions Checklist Drawer */}
@@ -328,7 +584,7 @@ export function GameHud({
             >
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-black text-[#e5c17b]">
-                  مهام الهروب السرية
+                  مهام الهروب والبدائل
                 </span>
                 <button
                   type="button"
@@ -411,71 +667,138 @@ export function GameHud({
             />
           )}
 
-          {/* Inventory & Posture Status Cluster */}
+          {/* Online Quick Pings + Dual-Slot Inventory & Posture Cluster */}
           {!hud.readingLore && (
             <div
-              className={`fixed left-1/2 -translate-x-1/2 flex items-center gap-2 ${
+              className={`fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 ${
                 showMobileControls ? 'bottom-36 sm:bottom-4' : 'bottom-3 sm:bottom-4'
               }`}
             >
-              {!showMobileControls && (
-                <div
-                  className="px-3 py-1.5 rounded border text-xs font-bold flex items-center gap-2"
-                  style={{
-                    backgroundColor: hud.isHidden
-                      ? 'rgba(20, 46, 30, 0.88)'
-                      : hud.isCrouching
-                        ? 'rgba(34, 42, 24, 0.88)'
-                        : 'rgba(15, 12, 10, 0.84)',
-                    borderColor: 'rgba(130, 108, 86, 0.4)',
-                    color: '#e7decb',
-                  }}
-                >
-                  <span>
-                    {hud.isHidden
-                      ? 'مختبئ'
-                      : hud.isCrouching
-                        ? 'منحني'
-                        : 'واقف'}
-                  </span>
-                  <span className="text-[#8d7c68]">·</span>
-                  <span className={hud.flashlightOn ? 'text-[#f4c44e]' : 'text-[#8d7c68]'}>
-                    {hud.flashlightOn ? 'كشاف مضاء' : 'كشاف مطفأ'}
-                  </span>
+              {onlineRoomCode && onQuickPing && (
+                <div className="flex items-center gap-1 pointer-events-auto flex-wrap justify-center">
+                  {PING_BUTTON_ORDER.map((pid, idx) => {
+                    const meta = QUICK_PING_META[pid];
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        tabIndex={-1}
+                        data-testid={`ping-btn-${pid}`}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onQuickPing(pid);
+                        }}
+                        className="px-2 py-0.5 rounded border text-[10px] font-extrabold cursor-pointer active:scale-95"
+                        style={{
+                          backgroundColor: 'rgba(14, 13, 16, 0.88)',
+                          borderColor: meta.colorHex,
+                          color: '#f8fafc',
+                        }}
+                      >
+                        <span className="text-[#94a3b8] ml-1" dir="ltr">
+                          [{idx + 1}]
+                        </span>
+                        {meta.shortAr}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
-              {/* Held Item Slot */}
-              <div
-                className="flex items-center gap-2 px-3 py-1 sm:py-1.5 rounded border min-w-[140px] sm:min-w-[165px]"
-                style={{
-                  backgroundColor: 'rgba(15, 12, 10, 0.88)',
-                  borderColor: hud.heldItem
-                    ? 'rgba(212, 162, 76, 0.65)'
-                    : 'rgba(130, 108, 86, 0.35)',
-                }}
-                data-testid="hud-held-item"
-              >
-                {hud.heldItem ? (
-                  <>
-                    <ItemSvgIcon itemId={hud.heldItem} className="w-5 h-5 sm:w-7 sm:h-7 shrink-0" />
-                    <div className="flex flex-col leading-tight">
-                      <span className="text-[11px] sm:text-xs font-extrabold text-[#f7eedc]">
-                        {ITEM_CATALOG[hud.heldItem].nameAr}
+              <div className="flex items-center gap-2 pointer-events-auto">
+                {!showMobileControls && (
+                  <div
+                    className="px-3 py-1.5 rounded border text-xs font-bold flex items-center gap-2 pointer-events-none"
+                    style={{
+                      backgroundColor: hud.isHidden
+                        ? 'rgba(20, 46, 30, 0.88)'
+                        : hud.isCrouching
+                          ? 'rgba(34, 42, 24, 0.88)'
+                          : 'rgba(15, 12, 10, 0.84)',
+                      borderColor: 'rgba(130, 108, 86, 0.4)',
+                      color: '#e7decb',
+                    }}
+                  >
+                    <span>
+                      {hud.isHidden
+                        ? 'مختبئ'
+                        : hud.isCrouching
+                          ? 'منحني'
+                          : 'واقف'}
+                    </span>
+                    <span className="text-[#8d7c68]">·</span>
+                    <span className={hud.flashlightOn ? 'text-[#f4c44e]' : 'text-[#8d7c68]'}>
+                      {hud.flashlightOn ? 'كشاف مضاء' : 'كشاف مطفأ'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Primary Held Item Slot */}
+                <div
+                  className="flex items-center gap-2 px-3 py-1 sm:py-1.5 rounded border min-w-[135px] sm:min-w-[160px]"
+                  style={{
+                    backgroundColor: 'rgba(15, 12, 10, 0.88)',
+                    borderColor: hud.heldItem
+                      ? 'rgba(212, 162, 76, 0.65)'
+                      : 'rgba(130, 108, 86, 0.35)',
+                  }}
+                  data-testid="hud-held-item"
+                >
+                  {hud.heldItem ? (
+                    <>
+                      <ItemSvgIcon itemId={hud.heldItem} className="w-5 h-5 sm:w-7 sm:h-7 shrink-0" />
+                      <div className="flex flex-col leading-tight">
+                        <span className="text-[11px] sm:text-xs font-extrabold text-[#f7eedc]">
+                          {ITEM_CATALOG[hud.heldItem].nameAr}
+                        </span>
+                        <span className="text-[9px] sm:text-[10px] font-semibold text-[#bba98e]">
+                          {hud.heldItem === 'stun_bow'
+                            ? hud.bowReady
+                              ? 'جاهز للإطلاق'
+                              : `تلقيم (${Math.ceil(hud.bowCooldown)}ث)`
+                            : 'في اليد'}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <span className="text-[11px] sm:text-xs font-bold text-[#8d7c68] mx-auto py-0.5">
+                      اليد فارغة
+                    </span>
+                  )}
+                </div>
+
+                {/* Secondary Backpack Slot (when Dual-Slot Perk active) */}
+                {hud.extraSlotEnabled && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="hud-secondary-slot"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onTouchAction('KeyQ');
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 sm:py-2 rounded border cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: 'rgba(20, 16, 13, 0.88)',
+                      borderColor: hud.secondaryItem
+                        ? 'rgba(147, 197, 253, 0.6)'
+                        : 'rgba(130, 108, 86, 0.35)',
+                    }}
+                    title="تبديل الأداة [Q]"
+                  >
+                    {hud.secondaryItem ? (
+                      <>
+                        <ItemSvgIcon itemId={hud.secondaryItem} className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                        <span className="text-[10px] font-extrabold text-[#bae6fd] whitespace-nowrap">
+                          [Q] {ITEM_CATALOG[hud.secondaryItem].nameAr}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-[10px] font-bold text-[#94a3b8] whitespace-nowrap">
+                        الحقيبة [Q]
                       </span>
-                      <span className="text-[9px] sm:text-[10px] font-semibold text-[#bba98e]">
-                        {hud.heldItem === 'stun_bow'
-                          ? hud.bowReady
-                            ? 'جاهز للإطلاق'
-                            : `تلقيم (${Math.ceil(hud.bowCooldown)}ث)`
-                          : 'أداة في اليد'}
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <span className="text-[11px] sm:text-xs font-bold text-[#8d7c68] mx-auto py-0.5">
-                    اليد فارغة
-                  </span>
+                    )}
+                  </button>
                 )}
               </div>
             </div>
@@ -486,6 +809,8 @@ export function GameHud({
             <MobileControls
               interactPrompt={hud.interactPrompt}
               heldItem={hud.heldItem}
+              secondaryItem={hud.secondaryItem}
+              extraSlotEnabled={hud.extraSlotEnabled}
               bowReady={hud.bowReady}
               bowCooldown={hud.bowCooldown}
               isCrouching={hud.isCrouching}
@@ -498,7 +823,7 @@ export function GameHud({
         </>
       )}
 
-      {/* Easter Egg Secret Lore Sheet Modal (Basement Torture Room) */}
+      {/* Easter Egg Secret Lore Sheet Modal */}
       {hud.readingLore && (
         <div
           data-testid="hud-lore-modal"
@@ -525,9 +850,8 @@ export function GameHud({
                 بعد أن فقدت صوابها عقب اختفاء حفيدتها.»
               </p>
               <p>
-                «كل ضحية تدخل المنزل تُمنَح خمسة أيام فقط لمحاولة الفرار. وإذا ضللت طريقك
-                أثناء مطاردتها، فهي تزرع مصيدة دب في آخر خطوة لك قبل أن تبتعد وتنتظر
-                صوت إطباق الحديد.»
+                «كل ضحية تدخل المنزل تُمنَح خمسة أيام فقط لمحاولة الفرار — إما بكسر
+                أقفال الباب الرئيسي أو بتشغيل سيارتها القديمة داخل الكراج الشرقي!»
               </p>
               <p className="text-[#fca5a5] font-bold">
                 «إن أدركك اليوم الخامس... فستسحبك إلى غرفة التحقيق هذه تحت الأرض ولن
@@ -576,7 +900,8 @@ export function GameHud({
             </button>
           </div>
 
-          <div className="mx-auto mb-4 sm:mb-8 max-w-xl w-full px-4 py-3 rounded-lg border text-center"
+          <div
+            className="mx-auto mb-4 sm:mb-8 max-w-xl w-full px-4 py-3 rounded-lg border text-center"
             style={{
               backgroundColor: 'rgba(14, 6, 6, 0.9)',
               borderColor: 'rgba(185, 28, 28, 0.75)',

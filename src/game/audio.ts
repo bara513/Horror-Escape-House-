@@ -88,6 +88,9 @@ export class HorrorAudioEngine {
       case 'drop':
         this.playDrop();
         break;
+      case 'swap':
+        this.playClick(640, 0.06);
+        break;
       case 'door':
         this.playDoorCreak();
         break;
@@ -115,6 +118,15 @@ export class HorrorAudioEngine {
       case 'mission_step':
         this.playMissionStep();
         break;
+      case 'car_step':
+        this.playCarStep(ev.carStepId);
+        break;
+      case 'caged':
+        this.playCageSlam();
+        break;
+      case 'rescue':
+        this.playMissionStep();
+        break;
       case 'lore_open':
         this.playLoreOpen();
         break;
@@ -132,6 +144,25 @@ export class HorrorAudioEngine {
         this.playClick(320, 0.08);
         break;
     }
+  }
+
+  public playPingCue(urgent: boolean): void {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const notes = urgent ? [698.46, 523.25, 698.46] : [587.33, 880];
+    notes.forEach((freq, i) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = urgent ? 'sawtooth' : 'sine';
+      osc.frequency.setValueAtTime(freq, t + i * 0.08);
+      g.gain.setValueAtTime(urgent ? 0.11 : 0.13, t + i * 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.08 + 0.16);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t + i * 0.08);
+      osc.stop(t + i * 0.08 + 0.18);
+    });
   }
 
   public updateProximityHeartbeat(distance: number, nowSec: number, active: boolean): void {
@@ -410,6 +441,46 @@ export class HorrorAudioEngine {
       osc.start(t + i * 0.12);
       osc.stop(t + i * 0.12 + 0.57);
     });
+  }
+
+  private playCarStep(stepId?: string): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (stepId === 'garage_door') {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(92, t);
+      osc.frequency.linearRampToValueAtTime(140, t + 0.55);
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.62);
+    } else if (stepId === 'key') {
+      [110, 145, 220].forEach((freq, i) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, t + i * 0.12);
+        g.gain.setValueAtTime(0.15, t + i * 0.12);
+        g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.12 + 0.25);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(t + i * 0.12);
+        osc.stop(t + i * 0.12 + 0.27);
+      });
+    } else {
+      this.playMissionStep();
+    }
+  }
+
+  private playCageSlam(): void {
+    if (!this.ctx) return;
+    this.playThump(68, 0.28, 0.28);
+    this.playClick(410, 0.18);
   }
 
   public dispose(): void {

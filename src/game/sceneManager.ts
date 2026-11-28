@@ -11,14 +11,18 @@ import {
   BASEMENT_Y,
   CEILING_TOP_Y,
   FLOOR_HEIGHT,
+  QUICK_PING_META,
   STATIC_COLLIDERS,
 } from './houseLayout';
 import {
   buildFrontExitDoorGroup,
   buildGrannyModel,
   buildItemModel,
+  buildOnlinePeerModel,
+  setGrannyHijab as applyGrannyHijabMesh,
   type FrontDoorRig,
   type GrannyRig,
+  type OnlinePeerRig,
 } from './models';
 import {
   DAY5_CUTSCENE_DURATION,
@@ -26,12 +30,23 @@ import {
   closeLoreReading,
   createSimulation,
   getHudSnapshot,
+  rescueLocalPlayerFromCage,
   skipDay5Cutscene,
   stepSimulation,
   type SimInput,
 } from './simulation';
 import { createManorTextures } from './textures';
-import type { Difficulty, GameState, HudSnapshot, SimulationState } from './types';
+import type {
+  CarEscapeProgress,
+  Difficulty,
+  EscapeRouteId,
+  GameState,
+  HudSnapshot,
+  PlayerPerks,
+  PlayerSkinId,
+  QuickPingId,
+  SimulationState,
+} from './types';
 
 const BEST_TIME_STORAGE_KEY = 'granny_manor_best_time_v1';
 
@@ -55,6 +70,53 @@ interface ParticleSlot {
 }
 
 const PARTICLE_POOL_SIZE = 72;
+
+export type OnlineRole = 'solo' | 'host' | 'client';
+
+export interface OnlinePeerPose {
+  uid: string;
+  displayName: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  isCrouching: boolean;
+  isHidden: boolean;
+  flashlightOn: boolean;
+  skinId?: PlayerSkinId;
+  isCaged?: boolean;
+  isDowned?: boolean;
+}
+
+export interface OnlineWorldAction {
+  type: 'door' | 'unlock' | 'mission' | 'pickup' | 'stun' | 'escape' | 'car_step' | 'rescue' | 'ping';
+  targetId: string;
+  x?: number;
+  y?: number;
+  z?: number;
+  route?: EscapeRouteId;
+}
+
+export interface OnlineHostRoomSnapshot {
+  day: number;
+  outcome: 'none' | 'escaped' | 'caught_final';
+  escapeRouteUsed: 'none' | EscapeRouteId;
+  granny: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    state: SimulationState['granny']['state'];
+    walkPhase: number;
+    stunTimer: number;
+  };
+  locks: SimulationState['locks'];
+  car: CarEscapeProgress;
+  missions: Omit<SimulationState['missions'], 'grannyStunCount'>;
+  openDoorIds: string[];
+  pickedItemIds: string[];
+  revealedItemIds: string[];
+}
 
 function computeAdaptiveFov(aspect: number): number {
   if (aspect < 0.65) return 84;   // Tall portrait phone (e.g. 9:19.5)
@@ -95,6 +157,26 @@ export class HorrorSceneManager {
   private doorPivots = new Map<string, THREE.Group>();
   private itemMeshes = new Map<string, THREE.Group>();
   private trapMeshes = new Map<string, THREE.Group>();
+  private onlineRole: OnlineRole = 'solo';
+  private localPerks: PlayerPerks = { speedBoost: false, extraSlot: false, starterVase: false };
+  private onWorldActionCb: ((act: OnlineWorldAction) => void) | null = null;
+  private peerRigs = new Map<
+    string,
+    {
+      rig: OnlinePeerRig;
+      targetX: number;
+      targetY: number;
+      targetZ: number;
+      targetYaw: number;
+      isCrouching: boolean;
+      isHidden: boolean;
+      flashlightOn: boolean;
+      isCaged: boolean;
+      skinId: PlayerSkinId;
+      displayName: string;
+    }
+  >();
+  private pingBeacons: Array<{ group: THREE.Group; timer: number }> = [];
   private flashlight: THREE.SpotLight;
   private flashlightTarget = new THREE.Object3D();
   private fireLight: THREE.PointLight;
@@ -221,6 +303,10 @@ export class HorrorSceneManager {
     const upstairsLantern = new THREE.PointLight(0xffb56b, 1.85, 14, 1.7);
     upstairsLantern.position.set(0, FLOOR_HEIGHT + 3.0, -2.5);
     this.scene.add(upstairsLantern);
+
+    const garageLantern = new THREE.PointLight(0xd9e4f5, 1.55, 14, 1.6);
+    garageLantern.position.set(16.0, 3.05, 4.5);
+    this.scene.add(garageLantern);
 
     // Player Camera-mounted Flashlight
     this.flashlight = new THREE.SpotLight(
@@ -434,16 +520,367 @@ export class HorrorSceneManager {
     }
   }
 
-  public startNewGame(difficulty?: Difficulty): void {
+  public setGrannyHijab(equipped: boolean): void {
+    applyGrannyHijabMesh(this.grannyRig, equipped);
+  }
+
+  public setWorldActionListener(cb: ((act: OnlineWorldAction) => void) | null): void {
+    this.onWorldActionCb = cb;
+  }
+
+  public setLocalPerks(perks: PlayerPerks): void {
+    this.localPerks = { ...perks };
+    this.sim.activePerks = { ...perks };
+    this.pushHud(true);
+  }
+
+  public setPreferredRoute(route: EscapeRouteId): void {
+    this.sim.preferredRoute = route;
+    this.pushHud(true);
+  }
+
+  public togglePreferredRoute(): EscapeRouteId {
+    this.sim.preferredRoute = this.sim.preferredRoute === 'door' ? 'car' : 'door';
+    this.pushHud(true);
+    return this.sim.preferredRoute;
+  }
+
+  private spawnPingBeacon(x: number, y: number, z: number, colorHex: string, label: string): void {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.28, 3.8, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    beam.position.y = 1.9;
+    group.add(beam);
+
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = 'rgba(12, 10, 9, 0.86)';
+    ctx.fillRect(6, 6, 244, 52);
+    ctx.strokeStyle = colorHex;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(6, 6, 244, 52);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 26px Cairo, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 32);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }),
+    );
+    sprite.position.set(0, 2.35, 0);
+    sprite.scale.set(1.5, 0.38, 1);
+    group.add(sprite);
+
+    this.scene.add(group);
+    this.pingBeacons.push({ group, timer: 6.5 });
+  }
+
+  public triggerQuickPing(pingId: QuickPingId): void {
     this.audio.unlock();
+    const meta = QUICK_PING_META[pingId];
+    this.audio.playPingCue(meta.urgent);
+    this.spawnPingBeacon(
+      this.sim.player.x,
+      this.sim.player.feetY,
+      this.sim.player.z,
+      meta.colorHex,
+      meta.shortAr,
+    );
+    if (this.onWorldActionCb) {
+      this.onWorldActionCb({
+        type: 'ping',
+        targetId: pingId,
+        x: Number(this.sim.player.x.toFixed(2)),
+        y: Number(this.sim.player.feetY.toFixed(2)),
+        z: Number(this.sim.player.z.toFixed(2)),
+      });
+    }
+  }
+
+  public startNewGame(
+    difficulty?: Difficulty,
+    role: OnlineRole = 'solo',
+    perks?: PlayerPerks,
+  ): void {
+    this.audio.unlock();
+    this.onlineRole = role;
+    if (perks) {
+      this.localPerks = { ...perks };
+    }
     const diff = difficulty || this.sim.difficulty;
     this.applyAtmosphere(diff);
-    this.sim = createSimulation(diff, 'playing');
+    this.sim = createSimulation(diff, 'playing', {
+      onlineMode: role !== 'solo',
+      perks: this.localPerks,
+      preferredRoute: this.sim.preferredRoute,
+    });
     this.rebuildWorldDynamicProps();
+    this.clearOnlinePeers();
+    for (const b of this.pingBeacons) {
+      this.scene.remove(b.group);
+    }
+    this.pingBeacons = [];
     this.keysHeld.clear();
     this.justPressed.clear();
     document.body.dataset.state = 'playing';
     this.pushHud(true);
+  }
+
+  public clearOnlinePeers(): void {
+    for (const entry of this.peerRigs.values()) {
+      this.scene.remove(entry.rig.root);
+    }
+    this.peerRigs.clear();
+    this.sim.anyTeammateCaged = false;
+  }
+
+  public syncOnlinePeers(peers: OnlinePeerPose[]): void {
+    const activeIds = new Set(peers.map((p) => p.uid));
+    for (const [uid, entry] of this.peerRigs.entries()) {
+      if (!activeIds.has(uid)) {
+        this.scene.remove(entry.rig.root);
+        this.peerRigs.delete(uid);
+      }
+    }
+    let anyCaged = false;
+    for (const peer of peers) {
+      const desiredSkin: PlayerSkinId = peer.skinId || 'classic';
+      const peerCaged = Boolean(peer.isCaged);
+      if (peerCaged) anyCaged = true;
+
+      let existing = this.peerRigs.get(peer.uid);
+      if (existing && existing.skinId !== desiredSkin) {
+        this.scene.remove(existing.rig.root);
+        this.peerRigs.delete(peer.uid);
+        existing = undefined;
+      }
+
+      if (!existing) {
+        const rig = buildOnlinePeerModel(
+          peer.displayName,
+          this.textures.contactShadowMap,
+          desiredSkin,
+        );
+        rig.root.position.set(peer.x, peer.y, peer.z);
+        rig.root.rotation.y = peer.yaw;
+        rig.cageIndicator.visible = peerCaged;
+        this.scene.add(rig.root);
+        existing = {
+          rig,
+          targetX: peer.x,
+          targetY: peer.y,
+          targetZ: peer.z,
+          targetYaw: peer.yaw,
+          isCrouching: peer.isCrouching,
+          isHidden: peer.isHidden,
+          flashlightOn: peer.flashlightOn,
+          isCaged: peerCaged,
+          skinId: desiredSkin,
+          displayName: peer.displayName,
+        };
+        this.peerRigs.set(peer.uid, existing);
+      } else {
+        existing.targetX = peer.x;
+        existing.targetY = peer.y;
+        existing.targetZ = peer.z;
+        existing.targetYaw = peer.yaw;
+        existing.isCrouching = peer.isCrouching;
+        existing.isHidden = peer.isHidden;
+        existing.flashlightOn = peer.flashlightOn;
+        existing.isCaged = peerCaged;
+        existing.rig.cageIndicator.visible = peerCaged;
+      }
+    }
+    this.sim.anyTeammateCaged = anyCaged;
+  }
+
+  public getLocalPeerPose(): Omit<OnlinePeerPose, 'uid' | 'displayName'> {
+    const p = this.sim.player;
+    return {
+      x: Number(p.x.toFixed(2)),
+      y: Number(p.feetY.toFixed(2)),
+      z: Number(p.z.toFixed(2)),
+      yaw: Number(p.yaw.toFixed(3)),
+      isCrouching: p.isCrouching,
+      isHidden: p.isHidden,
+      flashlightOn: p.flashlightOn,
+      isCaged: p.isCaged,
+      isDowned: p.isDowned,
+    };
+  }
+
+  public getHostRoomSnapshot(): OnlineHostRoomSnapshot {
+    const g = this.sim.granny;
+    return {
+      day: this.sim.day,
+      outcome: this.sim.outcome,
+      escapeRouteUsed: this.sim.escapeRouteUsed,
+      granny: {
+        x: Number(g.x.toFixed(2)),
+        y: Number(g.y.toFixed(2)),
+        z: Number(g.z.toFixed(2)),
+        yaw: Number(g.yaw.toFixed(3)),
+        state: g.state,
+        walkPhase: Number(g.walkPhase.toFixed(2)),
+        stunTimer: Number(g.stunTimer.toFixed(1)),
+      },
+      locks: { ...this.sim.locks },
+      car: { ...this.sim.car },
+      missions: {
+        fuseInstalled: this.sim.missions.fuseInstalled,
+        safeOpened: this.sim.missions.safeOpened,
+        crateOpened: this.sim.missions.crateOpened,
+        clockFixed: this.sim.missions.clockFixed,
+        boilerFixed: this.sim.missions.boilerFixed,
+        chestMelted: this.sim.missions.chestMelted,
+        loreFound: this.sim.missions.loreFound,
+      },
+      openDoorIds: this.sim.doors.filter((d) => d.isOpen).map((d) => d.id),
+      pickedItemIds: this.sim.items.filter((it) => it.pickedUp).map((it) => it.uid),
+      revealedItemIds: this.sim.items.filter((it) => it.revealed).map((it) => it.uid),
+    };
+  }
+
+  public applyHostRoomSnapshot(snap: OnlineHostRoomSnapshot): void {
+    if (this.onlineRole !== 'client') return;
+    this.sim.day = snap.day;
+    this.sim.granny.x = snap.granny.x;
+    this.sim.granny.y = snap.granny.y;
+    this.sim.granny.z = snap.granny.z;
+    this.sim.granny.yaw = snap.granny.yaw;
+    this.sim.granny.state = snap.granny.state;
+    this.sim.granny.walkPhase = snap.granny.walkPhase;
+    this.sim.granny.stunTimer = snap.granny.stunTimer;
+
+    this.sim.locks = { ...snap.locks };
+    this.sim.car = { ...snap.car };
+    this.sim.missions = {
+      ...this.sim.missions,
+      ...snap.missions,
+    };
+
+    const openSet = new Set(snap.openDoorIds);
+    for (const d of this.sim.doors) {
+      d.isOpen = openSet.has(d.id);
+    }
+
+    const pickedSet = new Set(snap.pickedItemIds);
+    const revealedSet = new Set(snap.revealedItemIds);
+    for (const it of this.sim.items) {
+      if (
+        this.sim.player.heldItem !== it.itemId &&
+        this.sim.player.secondaryItem !== it.itemId
+      ) {
+        it.pickedUp = pickedSet.has(it.uid);
+      }
+      it.revealed = revealedSet.has(it.uid);
+    }
+
+    if (snap.outcome !== 'none' && this.sim.gameState !== 'gameover') {
+      this.sim.outcome = snap.outcome;
+      this.sim.escapeRouteUsed = snap.escapeRouteUsed ?? 'door';
+      this.sim.gameState = 'gameover';
+      document.exitPointerLock?.();
+      document.body.dataset.state = 'gameover';
+      this.pushHud(true);
+    }
+  }
+
+  public applyRemoteRoomEvent(ev: OnlineWorldAction, senderName?: string): void {
+    if (ev.type === 'door') {
+      const door = this.sim.doors.find((d) => d.id === ev.targetId);
+      if (door) {
+        door.isOpen = !door.isOpen;
+        this.audio.handleEvent({ type: 'door', x: door.x, y: door.y, z: door.z });
+      }
+    } else if (ev.type === 'unlock') {
+      const lid = ev.targetId as keyof SimulationState['locks'];
+      if (lid in this.sim.locks) {
+        this.sim.locks[lid] = false;
+        this.audio.handleEvent({ type: 'unlock' });
+      }
+    } else if (ev.type === 'car_step') {
+      if (ev.targetId === 'battery') this.sim.car.batteryInstalled = true;
+      else if (ev.targetId === 'fuel') this.sim.car.fueled = true;
+      else if (ev.targetId === 'key') this.sim.car.keyInserted = true;
+      else if (ev.targetId === 'garage_door') this.sim.car.garageDoorOpen = true;
+      this.audio.handleEvent({
+        type: 'car_step',
+        carStepId: ev.targetId as 'battery' | 'fuel' | 'key' | 'garage_door',
+      });
+    } else if (ev.type === 'rescue') {
+      const wasLocalCaged = rescueLocalPlayerFromCage(this.sim, senderName);
+      this.sim.anyTeammateCaged = false;
+      this.audio.handleEvent({ type: 'rescue' });
+      if (wasLocalCaged) {
+        this.pushHud(true);
+      }
+    } else if (ev.type === 'ping') {
+      const pid = ev.targetId as QuickPingId;
+      const meta = QUICK_PING_META[pid];
+      if (meta) {
+        this.audio.playPingCue(meta.urgent);
+        if (ev.x !== undefined && ev.z !== undefined) {
+          this.spawnPingBeacon(ev.x, ev.y ?? 0, ev.z, meta.colorHex, meta.shortAr);
+        }
+      }
+    } else if (ev.type === 'pickup') {
+      const it = this.sim.items.find((i) => i.uid === ev.targetId || i.itemId === ev.targetId);
+      if (it) it.pickedUp = true;
+    } else if (ev.type === 'mission') {
+      if (ev.targetId === 'boiler_unit') {
+        this.sim.missions.boilerFixed = true;
+        const acid = this.sim.items.find((i) => i.uid === 'item_chemical_acid');
+        if (acid) acid.revealed = true;
+      } else if (ev.targetId === 'rusted_chest') {
+        this.sim.missions.chestMelted = true;
+        const cog = this.sim.items.find((i) => i.uid === 'item_clock_cog');
+        if (cog) cog.revealed = true;
+      } else if (ev.targetId === 'breaker_box') {
+        this.sim.missions.fuseInstalled = true;
+        this.sim.missions.safeOpened = true;
+        const mk = this.sim.items.find((i) => i.uid === 'item_master_key');
+        if (mk) mk.revealed = true;
+      } else if (ev.targetId === 'nailed_crate') {
+        this.sim.missions.crateOpened = true;
+        const wc = this.sim.items.find((i) => i.uid === 'item_wire_cutters');
+        if (wc) wc.revealed = true;
+      } else if (ev.targetId === 'grandfather_clock') {
+        this.sim.missions.clockFixed = true;
+        const pk = this.sim.items.find((i) => i.uid === 'item_padlock_key');
+        if (pk) pk.revealed = true;
+      } else if (ev.targetId === 'lore_note') {
+        this.sim.missions.loreFound = true;
+      }
+      this.audio.handleEvent({ type: 'mission_step' });
+    } else if (ev.type === 'stun') {
+      this.sim.granny.state = 'stunned';
+      this.sim.granny.stunTimer = 22.0;
+      this.audio.handleEvent({ type: 'granny_stun' });
+    } else if (ev.type === 'escape') {
+      this.sim.outcome = 'escaped';
+      this.sim.escapeRouteUsed =
+        ev.route ?? (ev.targetId === 'escape_car' ? 'car' : 'door');
+      this.sim.gameState = 'gameover';
+      document.exitPointerLock?.();
+      document.body.dataset.state = 'gameover';
+      this.pushHud(true);
+    }
   }
 
   public setDifficulty(difficulty: Difficulty): void {
@@ -645,6 +1082,7 @@ export class HorrorSceneManager {
     const toggleCrouchPressed =
       this.justPressed.has('KeyC') || this.justPressed.has('ShiftLeft');
     const dropPressed = this.justPressed.has('KeyG');
+    const swapPressed = this.justPressed.has('KeyQ');
     const toggleFlashlightPressed = this.justPressed.has('KeyF');
 
     this.justPressed.clear();
@@ -657,6 +1095,7 @@ export class HorrorSceneManager {
       toggleCrouchPressed,
       interactPressed,
       dropPressed,
+      swapPressed,
       toggleFlashlightPressed,
     };
   }
@@ -733,24 +1172,68 @@ export class HorrorSceneManager {
                   toggleCrouchPressed: false,
                   interactPressed: false,
                   dropPressed: false,
+                  swapPressed: false,
                   toggleFlashlightPressed: false,
                 };
-          const events = stepSimulation(this.sim, stepInput, subDt);
+          const events = stepSimulation(
+            this.sim,
+            stepInput,
+            subDt,
+            this.onlineRole === 'client',
+          );
 
           for (const ev of events) {
             this.audio.handleEvent(ev);
             if (ev.type === 'unlock' && ev.x !== undefined && ev.z !== undefined) {
               this.spawnParticles(ev.x, (ev.y ?? 0) + 1.4, ev.z - 0.3, 18, 3.2);
+              if (this.onWorldActionCb && ev.lockId) {
+                this.onWorldActionCb({ type: 'unlock', targetId: ev.lockId, x: ev.x, y: ev.y, z: ev.z });
+              }
+            } else if (ev.type === 'door' && ev.x !== undefined && ev.z !== undefined) {
+              if (this.onWorldActionCb) {
+                const nearestDoor = this.sim.doors.find(
+                  (d) => Math.hypot(d.x - ev.x!, d.z - ev.z!) < 0.25 && Math.abs(d.y - (ev.y ?? 0)) < 1,
+                );
+                if (nearestDoor) {
+                  this.onWorldActionCb({ type: 'door', targetId: nearestDoor.id, x: ev.x, y: ev.y, z: ev.z });
+                }
+              }
+            } else if (ev.type === 'pickup' && ev.itemId) {
+              if (this.onWorldActionCb) {
+                this.onWorldActionCb({ type: 'pickup', targetId: ev.itemId });
+              }
             } else if (ev.type === 'drop' && ev.x !== undefined && ev.z !== undefined) {
               this.spawnParticles(ev.x, (ev.y ?? 0) + 0.25, ev.z, 8, 1.8);
             } else if (ev.type === 'trap_snap' && ev.x !== undefined && ev.z !== undefined) {
               this.spawnParticles(ev.x, (ev.y ?? 0) + 0.15, ev.z, 12, 2.2);
             } else if (ev.type === 'granny_stun' && ev.x !== undefined && ev.z !== undefined) {
               this.spawnParticles(ev.x, ev.y ?? 1.0, ev.z, 22, 3.0);
+              if (this.onWorldActionCb) {
+                this.onWorldActionCb({ type: 'stun', targetId: 'granny', x: ev.x, y: ev.y, z: ev.z });
+              }
             } else if (ev.type === 'mission_step' && ev.x !== undefined && ev.z !== undefined) {
               this.spawnParticles(ev.x, (ev.y ?? 0) + 0.8, ev.z, 20, 3.0);
+              if (this.onWorldActionCb && ev.missionId) {
+                this.onWorldActionCb({ type: 'mission', targetId: ev.missionId, x: ev.x, y: ev.y, z: ev.z });
+              }
+            } else if (ev.type === 'car_step' && ev.carStepId) {
+              this.spawnParticles(ev.x ?? 16.2, (ev.y ?? 0) + 1.0, ev.z ?? 5.4, 18, 2.8);
+              if (this.onWorldActionCb) {
+                this.onWorldActionCb({ type: 'car_step', targetId: ev.carStepId, x: ev.x, y: ev.y, z: ev.z });
+              }
+            } else if (ev.type === 'rescue') {
+              this.spawnParticles(ev.x ?? -9.85, (ev.y ?? BASEMENT_Y) + 1.2, ev.z ?? 5.5, 22, 3.2);
+              if (this.onWorldActionCb) {
+                this.onWorldActionCb({ type: 'rescue', targetId: 'prison_cage', x: ev.x, y: ev.y, z: ev.z });
+              }
             } else if (ev.type === 'trap_place' && ev.x !== undefined && ev.z !== undefined) {
               this.spawnParticles(ev.x, (ev.y ?? 0) + 0.2, ev.z, 10, 2.0);
+            } else if (ev.type === 'escape' && this.onWorldActionCb) {
+              this.onWorldActionCb({
+                type: 'escape',
+                targetId: ev.route === 'car' ? 'escape_car' : 'front_exit',
+                route: ev.route,
+              });
             }
           }
         }
@@ -944,6 +1427,43 @@ export class HorrorSceneManager {
       const targetChestRot = this.sim.missions.chestMelted ? -1.35 : 0;
       this.missionRigs.chestLidPivot.rotation.z += (targetChestRot - this.missionRigs.chestLidPivot.rotation.z) * mLerp;
 
+      // Garage Rolling Shutter, Vintage Car Hood/Headlights, and Basement Prison Cage Gate
+      const targetShutterY = this.sim.car.garageDoorOpen ? 2.75 : 0;
+      this.missionRigs.garageShutterGroup.position.y +=
+        (targetShutterY - this.missionRigs.garageShutterGroup.position.y) * mLerp;
+      if (this.sim.car.garageDoorOpen) {
+        this.missionRigs.garageSwitchLedMat.color.setHex(0x22c55e);
+        this.missionRigs.garageSwitchLedMat.emissive.setHex(0x16a34a);
+      } else {
+        this.missionRigs.garageSwitchLedMat.color.setHex(0xff2e2e);
+        this.missionRigs.garageSwitchLedMat.emissive.setHex(0xff2222);
+      }
+
+      const targetHoodX = this.sim.car.batteryInstalled ? 0 : -0.38;
+      this.missionRigs.carHoodPivot.rotation.x +=
+        (targetHoodX - this.missionRigs.carHoodPivot.rotation.x) * mLerp;
+      this.missionRigs.carHeadlightMat.emissiveIntensity =
+        this.sim.car.batteryInstalled && this.sim.car.keyInserted ? 1.55 : 0.05;
+
+      const someoneCaged = this.sim.player.isCaged || this.sim.anyTeammateCaged;
+      const targetCageY = someoneCaged ? 0 : -Math.PI * 0.48;
+      this.missionRigs.cageDoorPivot.rotation.y +=
+        (targetCageY - this.missionRigs.cageDoorPivot.rotation.y) * mLerp;
+      this.missionRigs.cagePadlockMat.emissiveIntensity = someoneCaged
+        ? 0.4 + Math.abs(Math.sin(elapsed * 5)) * 0.9
+        : 0.1;
+
+      // Update 3D Quick-Ping Beacons
+      for (let i = this.pingBeacons.length - 1; i >= 0; i--) {
+        const b = this.pingBeacons[i];
+        b.timer -= dt;
+        b.group.rotation.y += dt * 1.4;
+        if (b.timer <= 0) {
+          this.scene.remove(b.group);
+          this.pingBeacons.splice(i, 1);
+        }
+      }
+
       // Sync World Items
       for (const it of this.sim.items) {
         const m = this.itemMeshes.get(it.uid);
@@ -971,6 +1491,21 @@ export class HorrorSceneManager {
           this.trapMeshes.set(tr.id, m);
         }
         m.scale.setScalar(tr.triggered ? 0.85 : 1.0);
+      }
+
+      // Smoothly interpolate Online Co-op Companions inside the mansion
+      for (const entry of this.peerRigs.values()) {
+        entry.rig.root.visible = !entry.isHidden;
+        const pLerp = Math.min(1, dt * 10);
+        entry.rig.root.position.x += (entry.targetX - entry.rig.root.position.x) * pLerp;
+        entry.rig.root.position.y += (entry.targetY - entry.rig.root.position.y) * pLerp;
+        entry.rig.root.position.z += (entry.targetZ - entry.rig.root.position.z) * pLerp;
+        entry.rig.root.rotation.y = entry.targetYaw;
+        entry.rig.root.scale.y = entry.isCrouching ? 0.72 : 1.0;
+        entry.rig.flashlightCone.visible = entry.flashlightOn && !entry.isCaged;
+        if (entry.isCaged) {
+          entry.rig.cageIndicator.rotation.y += dt * 2.4;
+        }
       }
 
       this.pushHud(false);

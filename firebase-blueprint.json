@@ -1,0 +1,228 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Player cloud progression, escape win balance (تختيمات), perks, skins, and unlocked cosmetics (no PII stored).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID" },
+        "displayName": { "type": "string", "description": "Display name shown in co-op rooms" },
+        "photoURL": { "type": "string", "description": "Optional avatar URL" },
+        "winsBalance": { "type": "integer", "description": "Spendable escape completion tokens (1 تختيمة per escape)" },
+        "totalEscapes": { "type": "integer", "description": "Lifetime total escapes" },
+        "bestTimeSeconds": { "type": "integer", "description": "Fastest escape time in seconds (0 if none)" },
+        "ownedCosmetics": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Unlocked shop IDs e.g. ['hijab', 'perk_speed', 'perk_backpack', 'perk_starter_vase', 'skin_crimson', 'skin_hazmat', 'skin_shadow']"
+        },
+        "equippedHijab": { "type": "boolean", "description": "Whether Granny wears the Hijab cosmetic" },
+        "equippedSpeedPerk": { "type": "boolean", "description": "Whether +14% speed perk is active" },
+        "equippedBackpack": { "type": "boolean", "description": "Whether 2-slot backpack perk is active" },
+        "equippedStarterVase": { "type": "boolean", "description": "Whether starter decoy vase perk is active" },
+        "equippedSkin": {
+          "type": "string",
+          "enum": ["classic", "crimson", "hazmat", "shadow"],
+          "description": "Equipped online co-op survivor skin"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "winsBalance",
+        "totalEscapes",
+        "bestTimeSeconds",
+        "ownedCosmetics",
+        "equippedHijab",
+        "equippedSpeedPerk",
+        "equippedBackpack",
+        "equippedStarterVase",
+        "equippedSkin",
+        "updatedAt"
+      ]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Authoritative co-op multiplayer horror manor room document.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "roomCode": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "hostName": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["easy", "normal", "hard", "nightmare"] },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "playerCount": { "type": "integer" },
+        "maxPlayers": { "type": "integer" },
+        "day": { "type": "integer" },
+        "outcome": { "type": "string", "enum": ["none", "escaped", "caught_final"] },
+        "escapeRouteUsed": { "type": "string", "enum": ["none", "door", "car"] },
+        "hostHijabEquipped": { "type": "boolean" },
+        "micEnabled": { "type": "boolean" },
+        "grannyX": { "type": "number" },
+        "grannyY": { "type": "number" },
+        "grannyZ": { "type": "number" },
+        "grannyYaw": { "type": "number" },
+        "grannyBehavior": { "type": "string" },
+        "grannyWalkPhase": { "type": "number" },
+        "grannyStunTimer": { "type": "number" },
+        "lockPlank": { "type": "boolean" },
+        "lockWire": { "type": "boolean" },
+        "lockPadlock": { "type": "boolean" },
+        "lockMaster": { "type": "boolean" },
+        "carBattery": { "type": "boolean" },
+        "carFueled": { "type": "boolean" },
+        "carKeyInserted": { "type": "boolean" },
+        "garageDoorOpen": { "type": "boolean" },
+        "missionFuse": { "type": "boolean" },
+        "missionSafe": { "type": "boolean" },
+        "missionCrate": { "type": "boolean" },
+        "missionClock": { "type": "boolean" },
+        "missionBoiler": { "type": "boolean" },
+        "missionChest": { "type": "boolean" },
+        "missionLore": { "type": "boolean" },
+        "openDoorIds": { "type": "array", "items": { "type": "string" } },
+        "pickedItemIds": { "type": "array", "items": { "type": "string" } },
+        "revealedItemIds": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId",
+        "roomCode",
+        "hostUid",
+        "hostName",
+        "difficulty",
+        "status",
+        "playerCount",
+        "maxPlayers",
+        "day",
+        "outcome",
+        "escapeRouteUsed",
+        "hostHijabEquipped",
+        "micEnabled",
+        "grannyX",
+        "grannyY",
+        "grannyZ",
+        "grannyYaw",
+        "grannyBehavior",
+        "grannyWalkPhase",
+        "grannyStunTimer",
+        "lockPlank",
+        "lockWire",
+        "lockPadlock",
+        "lockMaster",
+        "carBattery",
+        "carFueled",
+        "carKeyInserted",
+        "garageDoorOpen",
+        "missionFuse",
+        "missionSafe",
+        "missionCrate",
+        "missionClock",
+        "missionBoiler",
+        "missionChest",
+        "missionLore",
+        "openDoorIds",
+        "pickedItemIds",
+        "revealedItemIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Live pose, skin & cage status of an online survivor inside a co-op room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yaw": { "type": "number" },
+        "isCrouching": { "type": "boolean" },
+        "isHidden": { "type": "boolean" },
+        "flashlightOn": { "type": "boolean" },
+        "heldItem": { "type": "string" },
+        "skinId": { "type": "string", "enum": ["classic", "crimson", "hazmat", "shadow"] },
+        "isCaged": { "type": "boolean" },
+        "isDowned": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId",
+        "uid",
+        "displayName",
+        "x",
+        "y",
+        "z",
+        "yaw",
+        "isCrouching",
+        "isHidden",
+        "flashlightOn",
+        "heldItem",
+        "skinId",
+        "isCaged",
+        "isDowned",
+        "updatedAt"
+      ]
+    },
+    "RoomEvent": {
+      "title": "RoomEvent",
+      "description": "Immutable co-op world action & quick-ping event sent by room participants.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": ["door", "unlock", "mission", "pickup", "stun", "escape", "car_step", "rescue", "ping"]
+        },
+        "targetId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "senderUid", "senderName", "type", "targetId", "createdAt"]
+    },
+    "RoomSignal": {
+      "title": "RoomSignal",
+      "description": "Ephemeral WebRTC peer-to-peer voice signaling message scoped between two room members.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "kind": { "type": "string", "enum": ["offer", "answer", "ice"] },
+        "payload": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "senderUid", "targetUid", "kind", "payload", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private player progression & shop cosmetic/perk inventory (no PII)."
+    },
+    "/rooms/{roomId}": {
+      "schema": "OnlineRoom",
+      "description": "Active co-op rooms and authoritative world state."
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": "RoomPlayer",
+      "description": "Live survivor pose, skin & cage state documents scoped to room members."
+    },
+    "/rooms/{roomId}/events/{eventId}": {
+      "schema": "RoomEvent",
+      "description": "Append-only co-op action & quick-ping events processed by room members."
+    },
+    "/rooms/{roomId}/signals/{signalId}": {
+      "schema": "RoomSignal",
+      "description": "Peer-to-peer WebRTC voice signaling queue cleared as messages are consumed."
+    }
+  }
+}

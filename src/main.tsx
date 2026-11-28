@@ -1,5 +1,49 @@
-import {createRoot} from 'react-dom/client';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+interface ErrorBoundaryState {
+  hasError: boolean;
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('Application Error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#090a0e] text-[#f3e9d6]">
+          <h1 className="font-display-horror text-3xl font-bold mb-2">
+            حدث خطأ غير متوقع
+          </h1>
+          <p className="text-sm text-[#bba98e] mb-4">
+            يرجى إعادة تحميل الصفحة للمتابعة في لعبة بيت الجدة.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-5 py-2.5 rounded border text-sm font-extrabold cursor-pointer bg-[#8a1c1c] border-[#d4a24c] text-[#fdf6ea]"
+          >
+            إعادة التحميل
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>,
+);

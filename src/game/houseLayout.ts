@@ -7,6 +7,9 @@ import type {
   HidingSpotDef,
   ItemId,
   MissionInteractableDef,
+  PlayerSkinId,
+  QuickPingId,
+  ShopItemId,
   Vec3,
   WorldItem,
 } from './types';
@@ -18,6 +21,45 @@ export const WALL_HEIGHT = 3.5;
 export const CEILING_TOP_Y = 7.4;
 export const PLAYER_RADIUS = 0.36;
 export const GRANNY_RADIUS = 0.36;
+
+export const CAGE_TIMER_SECONDS = 45;
+
+export const PRISON_CAGE_SPAWN = {
+  x: -10.85,
+  y: BASEMENT_Y,
+  z: 5.5,
+  yaw: -Math.PI / 2,
+};
+
+export const PRISON_CAGE_RESCUE_EXIT = {
+  x: -9.1,
+  y: BASEMENT_Y,
+  z: 5.5,
+};
+
+export const PRISON_CAGE_GATE_COLLIDER: AABB = {
+  id: 'b1_cage_gate',
+  minX: -9.98,
+  maxX: -9.72,
+  minY: BASEMENT_Y,
+  maxY: BASEMENT_Y + 3.0,
+  minZ: 4.35,
+  maxZ: 6.65,
+  materialType: 'metal',
+  blocksSight: false,
+};
+
+export const GARAGE_SHUTTER_COLLIDER: AABB = {
+  id: 'garage_shutter_door',
+  minX: 13.9,
+  maxX: 18.5,
+  minY: 0,
+  maxY: 3.1,
+  minZ: 11.65,
+  maxZ: 12.05,
+  materialType: 'metal',
+  blocksSight: true,
+};
 
 // Grand Wooden Staircase connecting Floor 0 (z=-4.2, y=0) to Floor 1 (z=-9.4, y=3.8)
 export const STAIR_BOUNDS = {
@@ -78,7 +120,7 @@ export function resolveActorElevation(
     const inUpperZ = z <= STAIR_BOUNDS.startZ + 0.35 && z >= STAIR_BOUNDS.endZ - 0.35;
     if (inUpperX && inUpperZ) {
       const sy = getStairElevationAtZ(z);
-      if (Math.abs(currentFeetY - sy) < 1.35) {
+      if (Math.abs(currentFeetY - sy) < 0.72) {
         return sy;
       }
     }
@@ -145,6 +187,100 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
   },
 };
 
+export interface ShopCatalogEntry {
+  id: ShopItemId;
+  category: 'granny' | 'perks' | 'skins';
+  nameAr: string;
+  descAr: string;
+  price: number;
+  skinId?: PlayerSkinId;
+}
+
+export const SHOP_CATALOG: ShopCatalogEntry[] = [
+  {
+    id: 'hijab',
+    category: 'granny',
+    nameAr: 'حجاب الجدة المحتشم',
+    descAr: 'وشاح وخمار عنابي مطرّز بالذهبي ترتديه الجدة في القائمة الرئيسية وأثناء المطاردة.',
+    price: 1,
+  },
+  {
+    id: 'perk_speed',
+    category: 'perks',
+    nameAr: 'حذاء التسلل السريع',
+    descAr: 'قدرة خفيفة تزيد سرعة المشي والانحناء بنسبة +١٤٪ للهروب من مطاردة الجدة.',
+    price: 2,
+  },
+  {
+    id: 'perk_backpack',
+    category: 'perks',
+    nameAr: 'حقيبة الظهر المزدوجة',
+    descAr: 'تسمح لك بحمل أداتين معاً والتبديل بينهما بضغطة زر [Q] بدل حمل أداة واحدة!',
+    price: 3,
+  },
+  {
+    id: 'perk_starter_vase',
+    category: 'perks',
+    nameAr: 'مزهرية التشتيت المبدئية',
+    descAr: 'تبدأ كل جولة ومعك مزهرية إضافية لتشتيت انتباه الجدة منذ اللحظة الأولى.',
+    price: 1,
+  },
+  {
+    id: 'skin_crimson',
+    category: 'skins',
+    nameAr: 'سكن الصياد القرمزي',
+    descAr: 'معطف قرمزي قاتم بياقة ذهبية يظهر لزملائك أثناء اللعب الجماعي أونلاين.',
+    price: 1,
+    skinId: 'crimson',
+  },
+  {
+    id: 'skin_hazmat',
+    category: 'skins',
+    nameAr: 'سكن باحث القبو',
+    descAr: 'بدلة وقاية صفراء بقناع ضوئي لافت يميز شخصيتك في الطوابق المظلمة أونلاين.',
+    price: 2,
+    skinId: 'hazmat',
+  },
+  {
+    id: 'skin_shadow',
+    category: 'skins',
+    nameAr: 'سكن شبح الليل',
+    descAr: 'رداء داكن بقناع فضي غامض يرتديه الناجون المحترفون في اللعب الأونلاين.',
+    price: 2,
+    skinId: 'shadow',
+  },
+];
+
+export const QUICK_PING_META: Record<
+  QuickPingId,
+  { labelAr: string; shortAr: string; colorHex: string; urgent: boolean }
+> = {
+  granny_here: {
+    labelAr: 'الجدة عندي!',
+    shortAr: 'الجدة عندي!',
+    colorHex: '#ef4444',
+    urgent: true,
+  },
+  found_key: {
+    labelAr: 'لقيت المفتاح!',
+    shortAr: 'لقيت المفتاح!',
+    colorHex: '#f4c44e',
+    urgent: false,
+  },
+  need_help: {
+    labelAr: 'أحتاج مساعدة!',
+    shortAr: 'أحتاج مساعدة!',
+    colorHex: '#60a5fa',
+    urgent: false,
+  },
+  rescue_me: {
+    labelAr: 'تعالوا للإنقاذ!',
+    shortAr: 'تعالوا للإنقاذ!',
+    colorHex: '#fb923c',
+    urgent: true,
+  },
+};
+
 export const ITEM_CATALOG: Record<ItemId, { nameAr: string; hintAr: string }> = {
   hammer: {
     nameAr: 'المطرقة',
@@ -186,6 +322,18 @@ export const ITEM_CATALOG: Record<ItemId, { nameAr: string; hintAr: string }> = 
     nameAr: 'الأسيد الكيميائي',
     hintAr: 'يُذيب قفل الصندوق الفولاذي الصدئ في غرفة التعذيب بالقبو',
   },
+  car_battery: {
+    nameAr: 'بطارية السيارة',
+    hintAr: 'ركّبها في سيارة الهروب داخل الكراج الشرقي',
+  },
+  car_fuel: {
+    nameAr: 'جالون البنزين',
+    hintAr: 'املأ به خزان وقود سيارة الهروب داخل الكراج الشرقي',
+  },
+  car_key: {
+    nameAr: 'مفتاح السيارة',
+    hintAr: 'شغّل به سيارة الهروب في الكراج للهرب بديلاً عن الباب الرئيسي',
+  },
   decoy_vase: {
     nameAr: 'مزهرية قديمة',
     hintAr: 'ألقِها لإحداث ضجيج يشتت انتباه الجدة',
@@ -203,7 +351,23 @@ export const STATIC_COLLIDERS: AABB[] = [
   // ================= OUTER PERIMETER (ALL 3 FLOORS: BASEMENT -> FLOOR 1) =================
   { id: 'wall_n', minX: -12.2, maxX: 12.2, minY: B1_MIN, maxY: CEILING_TOP_Y, minZ: -12.2, maxZ: -11.8, materialType: 'wall', blocksSight: true },
   { id: 'wall_w', minX: -12.2, maxX: -11.8, minY: B1_MIN, maxY: CEILING_TOP_Y, minZ: -12.0, maxZ: 12.0, materialType: 'wall', blocksSight: true },
-  { id: 'wall_e', minX: 11.8, maxX: 12.2, minY: B1_MIN, maxY: CEILING_TOP_Y, minZ: -12.0, maxZ: 12.0, materialType: 'wall', blocksSight: true },
+
+  // East outer wall: solid on Basement & Floor 1, split on Floor 0 for Garage Wing doorway [z: 0.0, 2.2]
+  { id: 'wall_e_b1', minX: 11.8, maxX: 12.2, minY: B1_MIN, maxY: B1_MAX, minZ: -12.0, maxZ: 12.0, materialType: 'wall', blocksSight: true },
+  { id: 'wall_e_f1', minX: 11.8, maxX: 12.2, minY: F1_MIN, maxY: CEILING_TOP_Y, minZ: -12.0, maxZ: 12.0, materialType: 'wall', blocksSight: true },
+  { id: 'wall_e_f0_n', minX: 11.8, maxX: 12.2, minY: F0_MIN, maxY: F0_MAX, minZ: -12.0, maxZ: 0.0, materialType: 'wall', blocksSight: true },
+  { id: 'wall_e_f0_s', minX: 11.8, maxX: 12.2, minY: F0_MIN, maxY: F0_MAX, minZ: 2.2, maxZ: 12.0, materialType: 'wall', blocksSight: true },
+
+  // ================= ATTACHED EAST GARAGE WING (FLOOR 0, x: 12..20, z: -3..12) =================
+  { id: 'garage_wall_n', minX: 12.0, maxX: 20.2, minY: F0_MIN, maxY: F0_MAX, minZ: -3.2, maxZ: -2.8, materialType: 'wall', blocksSight: true },
+  { id: 'garage_wall_e', minX: 19.8, maxX: 20.2, minY: F0_MIN, maxY: F0_MAX, minZ: -3.0, maxZ: 12.0, materialType: 'wall', blocksSight: true },
+  // South garage wall split around Shutter Doorway [13.9, 18.5]
+  { id: 'garage_wall_s_w', minX: 12.0, maxX: 13.9, minY: F0_MIN, maxY: F0_MAX, minZ: 11.65, maxZ: 12.05, materialType: 'wall', blocksSight: true },
+  { id: 'garage_wall_s_e', minX: 18.5, maxX: 20.2, minY: F0_MIN, maxY: F0_MAX, minZ: 11.65, maxZ: 12.05, materialType: 'wall', blocksSight: true },
+  // Escape Car Body & Mechanics Workbench inside Garage
+  { id: 'garage_car', minX: 15.0, maxX: 17.4, minY: F0_MIN, maxY: 1.65, minZ: 3.1, maxZ: 7.7, materialType: 'metal', blocksSight: true },
+  { id: 'furn_garage_bench', minX: 18.6, maxX: 19.75, minY: F0_MIN, maxY: 0.92, minZ: -1.8, maxZ: 1.8, materialType: 'wood', blocksSight: false },
+
   // South wall Basement solid
   { id: 'wall_s_b1', minX: -12.2, maxX: 12.2, minY: B1_MIN, maxY: B1_MAX, minZ: 11.8, maxZ: 12.2, materialType: 'wall', blocksSight: true },
   // South wall Floor 0 split for Front Exit doorway [-1.3, 1.3]
@@ -212,9 +376,9 @@ export const STATIC_COLLIDERS: AABB[] = [
   // South wall Floor 1 solid
   { id: 'wall_s_f1', minX: -12.2, maxX: 12.2, minY: F1_MIN, maxY: F1_MAX, minZ: 11.8, maxZ: 12.2, materialType: 'wall', blocksSight: true },
 
-  // ================= UPPER STAIRCASE GUARD RAILS (FLOOR 0 <-> FLOOR 1) =================
-  { id: 'stair_rail_w', minX: -1.52, maxX: -1.35, minY: F0_MIN, maxY: F1_MIN + 1.15, minZ: -9.5, maxZ: -4.2, materialType: 'wood', blocksSight: false },
-  { id: 'stair_rail_e', minX: 1.35, maxX: 1.52, minY: F0_MIN, maxY: F1_MIN + 1.15, minZ: -9.5, maxZ: -4.2, materialType: 'wood', blocksSight: false },
+  // ================= UPPER STAIRCASE GUARD RAILS (FLOOR 1 GALLERY BALUSTRADE) =================
+  { id: 'stair_rail_w', minX: -1.52, maxX: -1.35, minY: F1_MIN, maxY: F1_MIN + 1.15, minZ: -9.5, maxZ: -4.2, materialType: 'wood', blocksSight: false },
+  { id: 'stair_rail_e', minX: 1.35, maxX: 1.52, minY: F1_MIN, maxY: F1_MIN + 1.15, minZ: -9.5, maxZ: -4.2, materialType: 'wood', blocksSight: false },
   { id: 'stair_rail_s_f1', minX: -1.52, maxX: 1.52, minY: F1_MIN, maxY: F1_MIN + 1.15, minZ: -4.2, maxZ: -3.98, materialType: 'wood', blocksSight: false },
 
   // ================= BASEMENT STAIRCASE GUARD RAILS (BASEMENT <-> FLOOR 0) =================
@@ -223,23 +387,23 @@ export const STATIC_COLLIDERS: AABB[] = [
   { id: 'bstair_rail_e_f0', minX: 10.25, maxX: 10.45, minY: F0_MIN, maxY: F0_MIN + 1.1, minZ: 4.9, maxZ: 7.1, materialType: 'stone', blocksSight: false },
 
   // ================= BASEMENT INTERIOR WALLS (y = -3.8..-0.3) =================
-  // West Spine Wall Basement (x = -3.6): Doorways Lab [-7.5, -5.3], Torture/Archive [4.5, 6.7]
   { id: 'b1_west_1', minX: -3.75, maxX: -3.45, minY: B1_MIN, maxY: B1_MAX, minZ: -11.8, maxZ: -7.5, materialType: 'wall', blocksSight: true },
   { id: 'b1_west_2', minX: -3.75, maxX: -3.45, minY: B1_MIN, maxY: B1_MAX, minZ: -5.3, maxZ: 4.5, materialType: 'wall', blocksSight: true },
   { id: 'b1_west_3', minX: -3.75, maxX: -3.45, minY: B1_MIN, maxY: B1_MAX, minZ: 6.7, maxZ: 11.8, materialType: 'wall', blocksSight: true },
 
-  // Lab / Torture Divider at z = 0.5 with doorway [-8.6, -6.4]
   { id: 'b1_div_lab_1', minX: -11.8, maxX: -8.6, minY: B1_MIN, maxY: B1_MAX, minZ: 0.35, maxZ: 0.65, materialType: 'wall', blocksSight: true },
   { id: 'b1_div_lab_2', minX: -6.4, maxX: -3.75, minY: B1_MIN, maxY: B1_MAX, minZ: 0.35, maxZ: 0.65, materialType: 'wall', blocksSight: true },
 
-  // East Spine Wall Basement (x = 3.6): Doorways Boiler [-8.0, -5.8], South Landing [7.5, 9.7]
   { id: 'b1_east_1', minX: 3.45, maxX: 3.75, minY: B1_MIN, maxY: B1_MAX, minZ: -11.8, maxZ: -8.0, materialType: 'wall', blocksSight: true },
   { id: 'b1_east_2', minX: 3.45, maxX: 3.75, minY: B1_MIN, maxY: B1_MAX, minZ: -5.8, maxZ: 7.5, materialType: 'wall', blocksSight: true },
   { id: 'b1_east_3', minX: 3.45, maxX: 3.75, minY: B1_MIN, maxY: B1_MAX, minZ: 9.7, maxZ: 11.8, materialType: 'wall', blocksSight: true },
 
-  // Boiler / Stair Landing Divider at z = 2.0 with doorway [6.5, 8.7]
   { id: 'b1_div_boil_1', minX: 3.75, maxX: 6.5, minY: B1_MIN, maxY: B1_MAX, minZ: 1.85, maxZ: 2.15, materialType: 'wall', blocksSight: true },
   { id: 'b1_div_boil_2', minX: 8.7, maxX: 11.8, minY: B1_MIN, maxY: B1_MAX, minZ: 1.85, maxZ: 2.15, materialType: 'wall', blocksSight: true },
+
+  // Prisoner Cage Iron Side Rails in SW Basement (gate side is dynamic when locked)
+  { id: 'b1_cage_rail_n', minX: -11.8, maxX: -9.8, minY: B1_MIN, maxY: B1_MIN + 3.0, minZ: 4.12, maxZ: 4.35, materialType: 'metal', blocksSight: false },
+  { id: 'b1_cage_rail_s', minX: -11.8, maxX: -9.8, minY: B1_MIN, maxY: B1_MIN + 3.0, minZ: 6.65, maxZ: 6.88, materialType: 'metal', blocksSight: false },
 
   // ================= FLOOR 0 INTERIOR WALLS =================
   { id: 'f0_west_1', minX: -3.75, maxX: -3.45, minY: F0_MIN, maxY: F0_MAX, minZ: -11.8, maxZ: -9.6, materialType: 'wall', blocksSight: true },
@@ -306,13 +470,10 @@ export const STATIC_COLLIDERS: AABB[] = [
   { id: 'f1_closet_armory', minX: 10.2, maxX: 11.6, minY: F1_MIN, maxY: F1_MIN + 2.2, minZ: 10.1, maxZ: 11.5, materialType: 'wood', blocksSight: true },
 
   // ================= BASEMENT FURNITURE & MISSION OBJECTS =================
-  // Chemical Lab (NW Basement)
   { id: 'b1_lab_table', minX: -10.5, maxX: -8.6, minY: B1_MIN, maxY: B1_MIN + 0.95, minZ: -9.8, maxZ: -7.6, materialType: 'metal', blocksSight: false },
   { id: 'b1_closet_lab', minX: -11.6, maxX: -10.2, minY: B1_MIN, maxY: B1_MIN + 2.2, minZ: -3.6, maxZ: -2.1, materialType: 'wood', blocksSight: true },
-  // Torture & Lore Room (SW Basement)
   { id: 'b1_lore_desk', minX: -8.2, maxX: -6.2, minY: B1_MIN, maxY: B1_MIN + 0.85, minZ: 4.5, maxZ: 5.9, materialType: 'wood', blocksSight: false },
   { id: 'b1_rusted_chest', minX: -10.8, maxX: -9.2, minY: B1_MIN, maxY: B1_MIN + 0.95, minZ: 8.5, maxZ: 9.9, materialType: 'metal', blocksSight: false },
-  // Boiler Room (NE Basement)
   { id: 'b1_boiler_unit', minX: 9.6, maxX: 11.6, minY: B1_MIN, maxY: B1_MIN + 2.2, minZ: -8.2, maxZ: -5.6, materialType: 'metal', blocksSight: true },
   { id: 'b1_closet_boiler', minX: 10.2, maxX: 11.6, minY: B1_MIN, maxY: B1_MIN + 2.2, minZ: -1.8, maxZ: -0.4, materialType: 'wood', blocksSight: true },
 ];
@@ -409,7 +570,6 @@ export const HIDING_SPOTS: HidingSpotDef[] = [
     exitZ: 10.8,
     lookYaw: Math.PI / 2,
   },
-  // Basement Hiding Spots
   {
     id: 'hide_closet_lab',
     type: 'closet',
@@ -495,6 +655,30 @@ export const MISSION_INTERACTABLES: MissionInteractableDef[] = [
     y: BASEMENT_Y + 0.9,
     z: 5.2,
   },
+  {
+    id: 'escape_car',
+    nameAr: 'سيارة الهروب (الكراج)',
+    floor: 0,
+    x: 16.2,
+    y: 0.95,
+    z: 5.4,
+  },
+  {
+    id: 'garage_switch',
+    nameAr: 'مفتاح باب الكراج',
+    floor: 0,
+    x: 13.3,
+    y: 1.25,
+    z: 11.45,
+  },
+  {
+    id: 'prison_cage',
+    nameAr: 'زنزانة الأسر بالقبو',
+    floor: -1,
+    x: -9.85,
+    y: BASEMENT_Y + 1.1,
+    z: 5.5,
+  },
 ];
 
 export function createInitialDoors(): DoorDef[] {
@@ -506,6 +690,7 @@ export function createInitialDoors(): DoorDef[] {
     { id: 'door_kitchen', labelAr: 'باب المطبخ', floor: 0, x: 3.6, y: 0, z: -7.5, axis: 'z', width: 2.2, hingeSign: -1, isOpen: false, openProgress: 0 },
     { id: 'door_storage', labelAr: 'باب المخزن', floor: 0, x: 3.6, y: 0, z: 0.6, axis: 'z', width: 2.2, hingeSign: -1, isOpen: false, openProgress: 0 },
     { id: 'door_fuse', labelAr: 'باب جناح القبو', floor: 0, x: 3.6, y: 0, z: 7.9, axis: 'z', width: 2.2, hingeSign: -1, isOpen: false, openProgress: 0 },
+    { id: 'door_garage', labelAr: 'باب الكراج الشرقي', floor: 0, x: 12.0, y: 0, z: 1.1, axis: 'z', width: 2.2, hingeSign: -1, isOpen: false, openProgress: 0 },
     { id: 'door_front_exit', labelAr: 'الباب الرئيسي للهروب', floor: 0, x: 0.0, y: 0, z: 11.9, axis: 'x', width: 2.6, hingeSign: 1, isOpen: false, openProgress: 0, isFrontExit: true },
 
     // Floor 1 doors
@@ -579,7 +764,41 @@ export function createInitialItems(): WorldItem[] {
       pickedUp: false,
       revealed: true,
     },
-    // Hidden Mission Rewards
+    // Route 2 (Garage Car Escape) Parts across House & Basement
+    {
+      uid: 'item_car_battery',
+      itemId: 'car_battery',
+      nameAr: ITEM_CATALOG.car_battery.nameAr,
+      hintAr: ITEM_CATALOG.car_battery.hintAr,
+      x: -9.8,
+      y: FLOOR_HEIGHT + 0.86,
+      z: 6.5,
+      pickedUp: false,
+      revealed: true,
+    },
+    {
+      uid: 'item_car_fuel',
+      itemId: 'car_fuel',
+      nameAr: ITEM_CATALOG.car_fuel.nameAr,
+      hintAr: ITEM_CATALOG.car_fuel.hintAr,
+      x: 9.4,
+      y: BASEMENT_Y + 0.25,
+      z: 9.8,
+      pickedUp: false,
+      revealed: true,
+    },
+    {
+      uid: 'item_car_key',
+      itemId: 'car_key',
+      nameAr: ITEM_CATALOG.car_key.nameAr,
+      hintAr: ITEM_CATALOG.car_key.hintAr,
+      x: 6.2,
+      y: FLOOR_HEIGHT + 0.25,
+      z: -9.5,
+      pickedUp: false,
+      revealed: true,
+    },
+    // Hidden Mission Rewards (Front Door Route)
     {
       uid: 'item_chemical_acid',
       itemId: 'chemical_acid',
@@ -661,12 +880,12 @@ export function createInitialItems(): WorldItem[] {
   ];
 }
 
-// Bear Traps are NO LONGER spawned statically — Granny places them dynamically at her last chase position!
+// Bear Traps are placed dynamically at Granny's last chase position
 export function createInitialTraps(_difficulty: Difficulty): BearTrap[] {
   return [];
 }
 
-// 3D Navigation Graph spanning Basement (-1), Floor 0 (0), and Floor 1 (1)
+// 3D Navigation Graph spanning Basement (-1), Floor 0 (0 + Garage), and Floor 1 (1)
 export interface NavNode {
   id: string;
   x: number;
@@ -708,8 +927,17 @@ export const NAV_GRAPH: NavNode[] = [
 
   { id: 'f0_door_sto_w', x: 2.4, y: 0, z: 0.6, neighbors: ['f0_hall_c', 'f0_sto_c'] },
   { id: 'f0_sto_n', x: 7.6, y: 0, z: -1.8, neighbors: ['f0_kit_s', 'f0_sto_c'] },
-  { id: 'f0_sto_c', x: 6.4, y: 0, z: 1.2, neighbors: ['f0_door_sto_w', 'f0_sto_n', 'f0_sto_s'] },
+  { id: 'f0_sto_c', x: 6.4, y: 0, z: 1.2, neighbors: ['f0_door_sto_w', 'f0_sto_n', 'f0_sto_s', 'f0_sto_garage_door'] },
   { id: 'f0_sto_s', x: 7.6, y: 0, z: 3.3, neighbors: ['f0_sto_c', 'f0_fus_n'] },
+  { id: 'f0_sto_garage_door', x: 11.1, y: 0, z: 1.1, neighbors: ['f0_sto_c', 'f0_garage_entry'] },
+
+  // East Garage Wing (Floor 0)
+  { id: 'f0_garage_entry', x: 13.4, y: 0, z: 1.1, neighbors: ['f0_sto_garage_door', 'f0_garage_n', 'f0_garage_w_lane'] },
+  { id: 'f0_garage_n', x: 16.4, y: 0, z: 0.4, neighbors: ['f0_garage_entry', 'f0_garage_e_lane'] },
+  { id: 'f0_garage_w_lane', x: 13.6, y: 0, z: 5.8, neighbors: ['f0_garage_entry', 'f0_garage_sw'] },
+  { id: 'f0_garage_e_lane', x: 18.4, y: 0, z: 5.8, neighbors: ['f0_garage_n', 'f0_garage_se'] },
+  { id: 'f0_garage_sw', x: 13.8, y: 0, z: 9.6, neighbors: ['f0_garage_w_lane', 'f0_garage_se'] },
+  { id: 'f0_garage_se', x: 18.2, y: 0, z: 9.6, neighbors: ['f0_garage_e_lane', 'f0_garage_sw'] },
 
   { id: 'f0_door_fus_w', x: 2.4, y: 0, z: 7.9, neighbors: ['f0_hall_s2', 'f0_fus_c'] },
   { id: 'f0_fus_n', x: 7.6, y: 0, z: 3.8, neighbors: ['f0_sto_s'] },
@@ -777,6 +1005,13 @@ export const NAV_GRAPH: NavNode[] = [
 ];
 
 export const PATROL_ROUTE: string[] = [
+  'f1_hall_c',
+  'f1_attic_c',
+  'f1_master_c',
+  'f1_arm_c',
+  'f1_lib_c',
+  'f1_landing',
+  'stair_bot',
   'f0_hall_c',
   'f0_hall_s2',
   'f0_door_fus_w',
@@ -789,16 +1024,11 @@ export const PATROL_ROUTE: string[] = [
   'b1_landing_s',
   'f0_bstair_entry',
   'f0_kit_c',
-  'f0_stair_approach',
-  'stair_top',
-  'f1_attic_c',
-  'f1_master_c',
-  'f1_arm_c',
-  'f1_lib_c',
-  'f1_landing',
-  'stair_bot',
+  'f0_garage_entry',
   'f0_liv_c',
   'f0_stu_c',
+  'f0_stair_approach',
+  'stair_top',
 ];
 
 export const PLAYER_SPAWN: { x: number; y: number; z: number; yaw: number } = {
@@ -810,9 +1040,9 @@ export const PLAYER_SPAWN: { x: number; y: number; z: number; yaw: number } = {
 
 export const GRANNY_SPAWN: { x: number; y: number; z: number; yaw: number } = {
   x: 0.0,
-  y: 0,
-  z: 7.5,
-  yaw: 0,
+  y: FLOOR_HEIGHT,
+  z: 5.6,
+  yaw: Math.PI,
 };
 
 export const FRONT_DOOR_LOCK_NAMES: Record<

@@ -13,9 +13,33 @@ export type ItemId =
   | 'clock_cog'
   | 'stun_bow'
   | 'steam_valve'
-  | 'chemical_acid';
+  | 'chemical_acid'
+  | 'car_fuel'
+  | 'car_key'
+  | 'car_battery';
 
 export type LockId = 'plank' | 'wire' | 'padlock' | 'master';
+
+export type EscapeRouteId = 'door' | 'car';
+
+export type PlayerSkinId = 'classic' | 'crimson' | 'hazmat' | 'shadow';
+
+export type ShopItemId =
+  | 'hijab'
+  | 'perk_speed'
+  | 'perk_backpack'
+  | 'perk_starter_vase'
+  | 'skin_crimson'
+  | 'skin_hazmat'
+  | 'skin_shadow';
+
+export interface PlayerPerks {
+  speedBoost: boolean;
+  extraSlot: boolean;
+  starterVase: boolean;
+}
+
+export type QuickPingId = 'granny_here' | 'found_key' | 'need_help' | 'rescue_me';
 
 export type MissionTargetId =
   | 'breaker_box'
@@ -24,7 +48,10 @@ export type MissionTargetId =
   | 'grandfather_clock'
   | 'boiler_unit'
   | 'rusted_chest'
-  | 'lore_note';
+  | 'lore_note'
+  | 'escape_car'
+  | 'garage_switch'
+  | 'prison_cage';
 
 export type GrannyBehaviorState =
   | 'patrol'
@@ -117,6 +144,13 @@ export interface MissionProgress {
   grannyStunCount: number;
 }
 
+export interface CarEscapeProgress {
+  batteryInstalled: boolean;
+  fueled: boolean;
+  keyInserted: boolean;
+  garageDoorOpen: boolean;
+}
+
 export interface BearTrap {
   id: string;
   floor: -1 | 0 | 1;
@@ -165,9 +199,13 @@ export interface PlayerState {
   isHidden: boolean;
   hiddenSpotId: string | null;
   heldItem: ItemId | null;
+  secondaryItem: ItemId | null;
   flashlightOn: boolean;
   bowCooldown: number;
   trappedTimer: number;
+  isCaged: boolean;
+  cagedTimer: number;
+  isDowned: boolean;
   bobPhase: number;
   noiseLevel: number;
 }
@@ -204,6 +242,11 @@ export interface SimulationState {
   maxDays: number;
   elapsedSeconds: number;
   outcome: 'none' | 'escaped' | 'caught_final';
+  escapeRouteUsed: 'none' | EscapeRouteId;
+  preferredRoute: EscapeRouteId;
+  onlineMode: boolean;
+  anyTeammateCaged: boolean;
+  activePerks: PlayerPerks;
   jumpscareTimer: number;
   day5CutsceneTimer: number;
   dayTransitionTimer: number;
@@ -212,6 +255,7 @@ export interface SimulationState {
   player: PlayerState;
   granny: GrannyState;
   locks: LockStatus;
+  car: CarEscapeProgress;
   missions: MissionProgress;
   doors: DoorDef[];
   items: WorldItem[];
@@ -236,6 +280,13 @@ export interface HudSnapshot {
   maxDays: number;
   elapsedSeconds: number;
   outcome: 'none' | 'escaped' | 'caught_final';
+  escapeRouteUsed: 'none' | EscapeRouteId;
+  preferredRoute: EscapeRouteId;
+  onlineMode: boolean;
+  isCaged: boolean;
+  cagedRemaining: number;
+  isDowned: boolean;
+  anyTeammateCaged: boolean;
   jumpscareActive: boolean;
   day5CutsceneActive: boolean;
   day5CutsceneProgress: number; // 0..1
@@ -244,6 +295,9 @@ export interface HudSnapshot {
   readingLore: boolean;
   playerFloor: -1 | 1 | 2;
   heldItem: ItemId | null;
+  secondaryItem: ItemId | null;
+  extraSlotEnabled: boolean;
+  speedBoostEnabled: boolean;
   bowReady: boolean;
   bowCooldown: number;
   isCrouching: boolean;
@@ -256,6 +310,7 @@ export interface HudSnapshot {
   grannyDistance: number;
   locks: LockStatus;
   locksUnlockedCount: number;
+  car: CarEscapeProgress;
   missions: MissionProgress;
   missionChecklist: MissionStepSummary[];
   activeMissionHintAr: string;
@@ -269,6 +324,7 @@ export interface SimEvent {
     | 'footstep'
     | 'pickup'
     | 'drop'
+    | 'swap'
     | 'door'
     | 'unlock'
     | 'lock_rattle'
@@ -280,6 +336,9 @@ export interface SimEvent {
     | 'granny_stun'
     | 'bow_shot'
     | 'mission_step'
+    | 'car_step'
+    | 'caged'
+    | 'rescue'
     | 'lore_open'
     | 'jumpscare'
     | 'escape'
@@ -289,4 +348,7 @@ export interface SimEvent {
   z?: number;
   lockId?: LockId;
   itemId?: ItemId;
+  missionId?: MissionTargetId;
+  carStepId?: 'battery' | 'fuel' | 'key' | 'garage_door';
+  route?: EscapeRouteId;
 }

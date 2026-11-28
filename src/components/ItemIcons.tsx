@@ -197,6 +197,37 @@ export function ItemSvgIcon({
           <path d="M9.5 4H14.5" stroke="#d9a441" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       );
+    case 'car_battery':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <rect x="3" y="7" width="18" height="13" rx="2" fill="#1e293b" stroke="#0f172a" strokeWidth="1.5" />
+          <rect x="6" y="4.5" width="3.5" height="2.5" rx="0.6" fill="#ef4444" />
+          <rect x="14.5" y="4.5" width="3.5" height="2.5" rx="0.6" fill="#60a5fa" />
+          <path d="M12.5 10L10 14H12.5L11.5 17.5L14.5 13H12L12.5 10Z" fill="#facc15" />
+        </svg>
+      );
+    case 'car_fuel':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <path
+            d="M7 6H15L18 9V19C18 19.6 17.6 20 17 20H7C6.4 20 6 19.6 6 19V7C6 6.4 6.4 6 7 6Z"
+            fill="#b91c1c"
+            stroke="#1f0808"
+            strokeWidth="1.5"
+          />
+          <path d="M15 6L17.5 3.5" stroke="#eab308" strokeWidth="2.2" strokeLinecap="round" />
+          <rect x="8.5" y="8" width="4.5" height="2.2" rx="1" fill="#1f0808" />
+          <path d="M8.5 13L15.5 17M15.5 13L8.5 17" stroke="#fca5a5" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'car_key':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <rect x="3.5" y="9" width="7" height="6" rx="2" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.4" />
+          <circle cx="6.2" cy="12" r="1.1" fill="#60a5fa" />
+          <path d="M10.5 12H21M16.5 12V15M19.5 12V15" stroke="#e2e8f0" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
   }
 }
 
