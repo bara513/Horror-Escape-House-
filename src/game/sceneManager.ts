@@ -13,6 +13,7 @@ import {
   FLOOR_HEIGHT,
   QUICK_PING_META,
   STATIC_COLLIDERS,
+  TURBO_STUN_SECONDS,
 } from './houseLayout';
 import {
   buildFrontExitDoorGroup,
@@ -40,6 +41,7 @@ import type {
   CarEscapeProgress,
   Difficulty,
   EscapeRouteId,
+  GameModeId,
   GameState,
   HudSnapshot,
   PlayerPerks,
@@ -89,7 +91,17 @@ export interface OnlinePeerPose {
 }
 
 export interface OnlineWorldAction {
-  type: 'door' | 'unlock' | 'mission' | 'pickup' | 'stun' | 'escape' | 'car_step' | 'rescue' | 'ping';
+  type:
+    | 'door'
+    | 'unlock'
+    | 'mission'
+    | 'easter_bell'
+    | 'pickup'
+    | 'stun'
+    | 'escape'
+    | 'car_step'
+    | 'rescue'
+    | 'ping';
   targetId: string;
   x?: number;
   y?: number;
@@ -99,6 +111,7 @@ export interface OnlineWorldAction {
 
 export interface OnlineHostRoomSnapshot {
   day: number;
+  gameMode?: GameModeId;
   outcome: 'none' | 'escaped' | 'caught_final';
   escapeRouteUsed: 'none' | EscapeRouteId;
   granny: {
@@ -179,6 +192,15 @@ export class HorrorSceneManager {
   private pingBeacons: Array<{ group: THREE.Group; timer: number }> = [];
   private flashlight: THREE.SpotLight;
   private flashlightTarget = new THREE.Object3D();
+  private hemiLight: THREE.HemisphereLight;
+  private moonKeyLight: THREE.DirectionalLight;
+  private hallLantern: THREE.PointLight;
+  private basementLantern: THREE.PointLight;
+  private upstairsLantern: THREE.PointLight;
+  private garageLantern: THREE.PointLight;
+  private fireIntensityScale = 1.0;
+  private flashlightMaxIntensity = 4.8;
+  private bellSwingTimer = 0;
   private fireLight: THREE.PointLight;
   private emberMesh: THREE.Mesh;
   private missionRigs: MissionPropRigs;
@@ -275,38 +297,38 @@ export class HorrorSceneManager {
     pmrem.dispose();
 
     // 5. Warm / Cool Lighting Rig (4 PointLights + SpotLight + Directional + Hemisphere)
-    const hemi = new THREE.HemisphereLight(0x3a4d6e, 0x1e1610, 0.88);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x3a4d6e, 0x1e1610, 0.88);
+    this.scene.add(this.hemiLight);
 
-    const moonKey = new THREE.DirectionalLight(0x9fb8df, 0.72);
-    moonKey.position.set(8, 18, 10);
+    this.moonKeyLight = new THREE.DirectionalLight(0x9fb8df, 0.72);
+    this.moonKeyLight.position.set(8, 18, 10);
     if (!this.isSoftwareGl) {
-      moonKey.castShadow = true;
-      moonKey.shadow.mapSize.set(1024, 1024);
-      moonKey.shadow.camera.left = -14;
-      moonKey.shadow.camera.right = 14;
-      moonKey.shadow.camera.top = 14;
-      moonKey.shadow.camera.bottom = -14;
-      moonKey.shadow.bias = -0.0005;
-      moonKey.shadow.normalBias = 0.02;
+      this.moonKeyLight.castShadow = true;
+      this.moonKeyLight.shadow.mapSize.set(1024, 1024);
+      this.moonKeyLight.shadow.camera.left = -14;
+      this.moonKeyLight.shadow.camera.right = 14;
+      this.moonKeyLight.shadow.camera.top = 14;
+      this.moonKeyLight.shadow.camera.bottom = -14;
+      this.moonKeyLight.shadow.bias = -0.0005;
+      this.moonKeyLight.shadow.normalBias = 0.02;
     }
-    this.scene.add(moonKey);
+    this.scene.add(this.moonKeyLight);
 
-    const hallLantern = new THREE.PointLight(0xffb56b, 1.8, 13, 1.7);
-    hallLantern.position.set(0, 3.05, 0);
-    this.scene.add(hallLantern);
+    this.hallLantern = new THREE.PointLight(0xffb56b, 1.8, 13, 1.7);
+    this.hallLantern.position.set(0, 3.05, 0);
+    this.scene.add(this.hallLantern);
 
-    const basementLantern = new THREE.PointLight(0x9ab0c9, 1.65, 16, 1.6);
-    basementLantern.position.set(0, BASEMENT_Y + 3.0, 0);
-    this.scene.add(basementLantern);
+    this.basementLantern = new THREE.PointLight(0x9ab0c9, 1.65, 16, 1.6);
+    this.basementLantern.position.set(0, BASEMENT_Y + 3.0, 0);
+    this.scene.add(this.basementLantern);
 
-    const upstairsLantern = new THREE.PointLight(0xffb56b, 1.85, 14, 1.7);
-    upstairsLantern.position.set(0, FLOOR_HEIGHT + 3.0, -2.5);
-    this.scene.add(upstairsLantern);
+    this.upstairsLantern = new THREE.PointLight(0xffb56b, 1.85, 14, 1.7);
+    this.upstairsLantern.position.set(0, FLOOR_HEIGHT + 3.0, -2.5);
+    this.scene.add(this.upstairsLantern);
 
-    const garageLantern = new THREE.PointLight(0xd9e4f5, 1.55, 14, 1.6);
-    garageLantern.position.set(16.0, 3.05, 4.5);
-    this.scene.add(garageLantern);
+    this.garageLantern = new THREE.PointLight(0xd9e4f5, 1.55, 14, 1.6);
+    this.garageLantern.position.set(16.0, 3.05, 4.5);
+    this.scene.add(this.garageLantern);
 
     // Player Camera-mounted Flashlight
     this.flashlight = new THREE.SpotLight(
@@ -354,6 +376,7 @@ export class HorrorSceneManager {
     }
 
     this.rebuildWorldDynamicProps();
+    this.applyAtmosphere(this.sim.difficulty, this.sim.gameMode);
 
     // 8. Pooled InstancedMesh Particle Ring Buffer
     const pGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
@@ -510,13 +533,55 @@ export class HorrorSceneManager {
     }
   }
 
-  private applyAtmosphere(diff: Difficulty): void {
+  private applyAtmosphere(
+    diff: Difficulty,
+    gameMode: GameModeId = this.sim?.gameMode ?? 'classic',
+  ): void {
+    if (gameMode === 'blackout') {
+      this.scene.background = new THREE.Color(0x020305);
+      this.scene.fog = new THREE.FogExp2(0x020305, 0.145);
+      this.hemiLight.intensity = 0.08;
+      this.moonKeyLight.intensity = 0.05;
+      this.hallLantern.intensity = 0.16;
+      this.basementLantern.intensity = 0.12;
+      this.upstairsLantern.intensity = 0.16;
+      this.garageLantern.intensity = 0.14;
+      this.fireIntensityScale = 0.35;
+      this.flashlightMaxIntensity = 5.8;
+      return;
+    }
+
+    this.flashlightMaxIntensity = 4.8;
     if (diff === 'nightmare') {
       this.scene.background = new THREE.Color(0x0c0406);
       this.scene.fog = new THREE.FogExp2(0x0c0406, 0.078);
+      this.hemiLight.intensity = 0.72;
+      this.moonKeyLight.intensity = 0.58;
+      this.hallLantern.intensity = 1.45;
+      this.basementLantern.intensity = 1.35;
+      this.upstairsLantern.intensity = 1.5;
+      this.garageLantern.intensity = 1.25;
+      this.fireIntensityScale = 0.9;
+    } else if (diff === 'peaceful') {
+      this.scene.background = new THREE.Color(0x101822);
+      this.scene.fog = new THREE.FogExp2(0x101822, 0.044);
+      this.hemiLight.intensity = 1.05;
+      this.moonKeyLight.intensity = 0.85;
+      this.hallLantern.intensity = 2.05;
+      this.basementLantern.intensity = 1.95;
+      this.upstairsLantern.intensity = 2.05;
+      this.garageLantern.intensity = 1.8;
+      this.fireIntensityScale = 1.15;
     } else {
       this.scene.background = new THREE.Color(0x090b10);
       this.scene.fog = new THREE.FogExp2(0x090b10, 0.062);
+      this.hemiLight.intensity = 0.88;
+      this.moonKeyLight.intensity = 0.72;
+      this.hallLantern.intensity = 1.8;
+      this.basementLantern.intensity = 1.65;
+      this.upstairsLantern.intensity = 1.85;
+      this.garageLantern.intensity = 1.55;
+      this.fireIntensityScale = 1.0;
     }
   }
 
@@ -616,6 +681,7 @@ export class HorrorSceneManager {
     difficulty?: Difficulty,
     role: OnlineRole = 'solo',
     perks?: PlayerPerks,
+    gameMode?: GameModeId,
   ): void {
     this.audio.unlock();
     this.onlineRole = role;
@@ -623,11 +689,14 @@ export class HorrorSceneManager {
       this.localPerks = { ...perks };
     }
     const diff = difficulty || this.sim.difficulty;
-    this.applyAtmosphere(diff);
+    const mode = gameMode || this.sim.gameMode || 'classic';
+    this.applyAtmosphere(diff, mode);
+    this.bellSwingTimer = 0;
     this.sim = createSimulation(diff, 'playing', {
       onlineMode: role !== 'solo',
       perks: this.localPerks,
       preferredRoute: this.sim.preferredRoute,
+      gameMode: mode,
     });
     this.rebuildWorldDynamicProps();
     this.clearOnlinePeers();
@@ -728,6 +797,7 @@ export class HorrorSceneManager {
     const g = this.sim.granny;
     return {
       day: this.sim.day,
+      gameMode: this.sim.gameMode,
       outcome: this.sim.outcome,
       escapeRouteUsed: this.sim.escapeRouteUsed,
       granny: {
@@ -749,6 +819,9 @@ export class HorrorSceneManager {
         boilerFixed: this.sim.missions.boilerFixed,
         chestMelted: this.sim.missions.chestMelted,
         loreFound: this.sim.missions.loreFound,
+        easterPortrait: this.sim.missions.easterPortrait,
+        easterBellCount: this.sim.missions.easterBellCount,
+        easterCompleted: this.sim.missions.easterCompleted,
       },
       openDoorIds: this.sim.doors.filter((d) => d.isOpen).map((d) => d.id),
       pickedItemIds: this.sim.items.filter((it) => it.pickedUp).map((it) => it.uid),
@@ -759,6 +832,11 @@ export class HorrorSceneManager {
   public applyHostRoomSnapshot(snap: OnlineHostRoomSnapshot): void {
     if (this.onlineRole !== 'client') return;
     this.sim.day = snap.day;
+    if (snap.gameMode && snap.gameMode !== this.sim.gameMode) {
+      this.sim.gameMode = snap.gameMode;
+      this.sim.maxDays = snap.gameMode === 'one_day' ? 1 : 5;
+      this.applyAtmosphere(this.sim.difficulty, snap.gameMode);
+    }
     this.sim.granny.x = snap.granny.x;
     this.sim.granny.y = snap.granny.y;
     this.sim.granny.z = snap.granny.z;
@@ -842,6 +920,14 @@ export class HorrorSceneManager {
     } else if (ev.type === 'pickup') {
       const it = this.sim.items.find((i) => i.uid === ev.targetId || i.itemId === ev.targetId);
       if (it) it.pickedUp = true;
+    } else if (ev.type === 'easter_bell') {
+      this.sim.missions.easterBellCount = Math.min(3, this.sim.missions.easterBellCount + 1);
+      if (this.sim.missions.easterBellCount >= 3) {
+        const idol = this.sim.items.find((i) => i.uid === 'item_cursed_idol');
+        if (idol) idol.revealed = true;
+      }
+      this.bellSwingTimer = 2.4;
+      this.audio.handleEvent({ type: 'easter_bell' });
     } else if (ev.type === 'mission') {
       if (ev.targetId === 'boiler_unit') {
         this.sim.missions.boilerFixed = true;
@@ -866,11 +952,20 @@ export class HorrorSceneManager {
         if (pk) pk.revealed = true;
       } else if (ev.targetId === 'lore_note') {
         this.sim.missions.loreFound = true;
+      } else if (ev.targetId === 'easter_portrait') {
+        this.sim.missions.easterPortrait = true;
+      } else if (ev.targetId === 'easter_altar') {
+        this.sim.missions.easterCompleted = true;
+        if (this.sim.difficulty !== 'peaceful') {
+          this.sim.granny.state = 'stunned';
+          this.sim.granny.stunTimer = 60.0;
+        }
       }
       this.audio.handleEvent({ type: 'mission_step' });
     } else if (ev.type === 'stun') {
       this.sim.granny.state = 'stunned';
-      this.sim.granny.stunTimer = 22.0;
+      this.sim.granny.stunTimer =
+        this.sim.gameMode === 'turbo' ? TURBO_STUN_SECONDS : 22.0;
       this.audio.handleEvent({ type: 'granny_stun' });
     } else if (ev.type === 'escape') {
       this.sim.outcome = 'escaped';
@@ -885,7 +980,14 @@ export class HorrorSceneManager {
 
   public setDifficulty(difficulty: Difficulty): void {
     this.sim.difficulty = difficulty;
-    this.applyAtmosphere(difficulty);
+    this.applyAtmosphere(difficulty, this.sim.gameMode);
+    this.pushHud(true);
+  }
+
+  public setGameMode(gameMode: GameModeId): void {
+    this.sim.gameMode = gameMode;
+    this.sim.maxDays = gameMode === 'one_day' ? 1 : 5;
+    this.applyAtmosphere(this.sim.difficulty, gameMode);
     this.pushHud(true);
   }
 
@@ -983,8 +1085,8 @@ export class HorrorSceneManager {
     } else if (this.sim.gameState === 'paused' && (e.code === 'Escape' || e.code === 'KeyP')) {
       e.preventDefault();
       this.setGameState('playing');
-    } else if (this.sim.gameState === 'playing' && e.code === 'KeyR') {
-      this.startNewGame(this.sim.difficulty);
+    } else if (this.sim.gameState === 'playing' && e.code === 'KeyR' && this.onlineRole === 'solo') {
+      this.startNewGame(this.sim.difficulty, 'solo', this.localPerks, this.sim.gameMode);
     }
   }
 
@@ -1131,10 +1233,12 @@ export class HorrorSceneManager {
 
     // Flickering fireplace glow
     this.fireLight.intensity =
-      2.3 + Math.sin(elapsed * 9.5) * 0.35 + Math.sin(elapsed * 21.0) * 0.15;
+      (2.3 + Math.sin(elapsed * 9.5) * 0.35 + Math.sin(elapsed * 21.0) * 0.15) *
+      this.fireIntensityScale;
     this.emberMesh.scale.y = 0.42 + Math.sin(elapsed * 12) * 0.06;
 
     if (this.sim.gameState === 'title') {
+      this.grannyRig.root.visible = true;
       // Live World Camera Tour showing Main Hallway & Grand Staircase
       const t = elapsed * 0.24;
       this.camera.position.set(
@@ -1211,6 +1315,20 @@ export class HorrorSceneManager {
               if (this.onWorldActionCb) {
                 this.onWorldActionCb({ type: 'stun', targetId: 'granny', x: ev.x, y: ev.y, z: ev.z });
               }
+            } else if (ev.type === 'easter_bell') {
+              this.bellSwingTimer = 2.4;
+              if (ev.x !== undefined && ev.z !== undefined) {
+                this.spawnParticles(ev.x, (ev.y ?? 4.5) + 0.2, ev.z, 14, 2.2);
+              }
+              if (this.onWorldActionCb) {
+                this.onWorldActionCb({
+                  type: 'easter_bell',
+                  targetId: 'easter_bell',
+                  x: ev.x,
+                  y: ev.y,
+                  z: ev.z,
+                });
+              }
             } else if (ev.type === 'mission_step' && ev.x !== undefined && ev.z !== undefined) {
               this.spawnParticles(ev.x, (ev.y ?? 0) + 0.8, ev.z, 20, 3.0);
               if (this.onWorldActionCb && ev.missionId) {
@@ -1243,12 +1361,12 @@ export class HorrorSceneManager {
           document.exitPointerLock?.();
         }
 
-        // Check if escaped or caught on final day -> save best time
+        // Check if escaped or caught on final day -> save best time (skip peaceful mode)
         const postStepState = this.sim.gameState as GameState;
         if (postStepState === 'gameover') {
           document.exitPointerLock?.();
           document.body.dataset.state = 'gameover';
-          if (this.sim.outcome === 'escaped') {
+          if (this.sim.outcome === 'escaped' && this.sim.difficulty !== 'peaceful') {
             if (
               this.bestTimeSeconds === null ||
               this.sim.elapsedSeconds < this.bestTimeSeconds
@@ -1275,7 +1393,8 @@ export class HorrorSceneManager {
         this.audio.updateProximityHeartbeat(
           grannyDist,
           elapsed,
-          this.sim.dayTransitionTimer <= 0 &&
+          this.sim.difficulty !== 'peaceful' &&
+            this.sim.dayTransitionTimer <= 0 &&
             this.sim.jumpscareTimer <= 0 &&
             this.sim.day5CutsceneTimer <= 0 &&
             !this.sim.readingLore &&
@@ -1346,9 +1465,10 @@ export class HorrorSceneManager {
         this.camera.position.set(p.x + shakeX, p.y + bobY + shakeY, p.z);
         this.camera.rotation.y = p.yaw + (Math.random() - 0.5) * shake * 0.08;
         this.camera.rotation.x = p.pitch + (Math.random() - 0.5) * shake * 0.08;
-        this.flashlight.intensity = p.flashlightOn ? 4.8 : 0;
+        this.flashlight.intensity = p.flashlightOn ? this.flashlightMaxIntensity : 0;
 
-        // Sync Granny Visual Rig
+        // Sync Granny Visual Rig (hidden in Peaceful mode)
+        this.grannyRig.root.visible = this.sim.difficulty !== 'peaceful';
         this.grannyRig.root.rotation.y = g.yaw + Math.PI;
         this.grannyRig.headPivot.rotation.z = 0;
         if (g.state === 'stunned') {
@@ -1452,6 +1572,28 @@ export class HorrorSceneManager {
       this.missionRigs.cagePadlockMat.emissiveIntensity = someoneCaged
         ? 0.4 + Math.abs(Math.sin(elapsed * 5)) * 0.9
         : 0.1;
+
+      // Sync Hard Secret Easter Egg Rigs (Portrait, Attic Bell, Basement Ritual Altar)
+      const targetPortraitRot = this.sim.missions.easterPortrait ? 0.16 : 0;
+      this.missionRigs.easterPortraitPivot.rotation.z +=
+        (targetPortraitRot - this.missionRigs.easterPortraitPivot.rotation.z) * mLerp;
+      this.missionRigs.easterPortraitEyeMat.emissiveIntensity =
+        this.sim.missions.easterPortrait
+          ? 1.45
+          : 0.12 + Math.max(0, Math.sin(elapsed * 1.8)) * 0.12;
+
+      if (this.bellSwingTimer > 0) {
+        this.bellSwingTimer = Math.max(0, this.bellSwingTimer - dt);
+        this.missionRigs.easterBellPivot.rotation.z =
+          Math.sin(elapsed * 18) * 0.42 * (this.bellSwingTimer / 2.4);
+      } else {
+        this.missionRigs.easterBellPivot.rotation.z *= Math.max(0, 1 - dt * 5);
+      }
+
+      this.missionRigs.easterAltarIdolGroup.visible = this.sim.missions.easterCompleted;
+      this.missionRigs.easterAltarGlowMat.emissiveIntensity = this.sim.missions.easterCompleted
+        ? 1.55 + Math.sin(elapsed * 4) * 0.35
+        : 0.25;
 
       // Update 3D Quick-Ping Beacons
       for (let i = this.pingBeacons.length - 1; i >= 0; i--) {

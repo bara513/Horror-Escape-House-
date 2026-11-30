@@ -26,6 +26,11 @@ export interface MissionPropRigs {
   garageSwitchLedMat: THREE.MeshStandardMaterial;
   carHeadlightMat: THREE.MeshStandardMaterial;
   carHoodPivot: THREE.Group;
+  easterPortraitPivot: THREE.Group;
+  easterPortraitEyeMat: THREE.MeshStandardMaterial;
+  easterBellPivot: THREE.Group;
+  easterAltarIdolGroup: THREE.Group;
+  easterAltarGlowMat: THREE.MeshStandardMaterial;
 }
 
 export interface ManorBuildResult {
@@ -1170,6 +1175,106 @@ export function buildManorFurniture(
     scene.add(sw);
   }
 
+  // =========================================================================
+  // HARD SECRET EASTER EGG PROPS (PORTRAIT + ATTIC BELL + BASEMENT ALTAR)
+  // =========================================================================
+  // 1. Haunted Portrait on Floor 1 Master Suite West Wall (-11.72, FLOOR_HEIGHT + 1.55, 7.75)
+  const easterPortraitPivot = new THREE.Group();
+  const easterPortraitEyeMat = new THREE.MeshStandardMaterial({
+    color: 0x7f1d1d,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.12,
+    roughness: 0.25,
+  });
+  {
+    easterPortraitPivot.position.set(-11.72, FLOOR_HEIGHT + 1.55, 7.75);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 0.88), darkWood);
+    easterPortraitPivot.add(frame);
+    const canvas = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 0.94, 0.68),
+      new THREE.MeshStandardMaterial({ color: 0x161214, roughness: 0.9 }),
+    );
+    canvas.position.x = 0.035;
+    easterPortraitPivot.add(canvas);
+    const faceShadow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 10, 10),
+      new THREE.MeshStandardMaterial({ color: 0x5c534b, roughness: 0.85 }),
+    );
+    faceShadow.scale.set(0.2, 1.25, 0.85);
+    faceShadow.position.set(0.06, 0.08, 0);
+    easterPortraitPivot.add(faceShadow);
+    for (const ez of [-0.06, 0.06]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 6), easterPortraitEyeMat);
+      eye.position.set(0.085, 0.12, ez);
+      easterPortraitPivot.add(eye);
+    }
+    scene.add(easterPortraitPivot);
+  }
+
+  // 2. Attic Rusted Brass Bell on Floor 1 Attic West Wall (-11.62, FLOOR_HEIGHT + 1.55, -7.5)
+  const easterBellPivot = new THREE.Group();
+  {
+    const bracket = new THREE.Group();
+    bracket.position.set(-11.72, FLOOR_HEIGHT + 1.68, -7.5);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.07, 0.08), ironMat);
+    arm.position.x = 0.2;
+    bracket.add(arm);
+
+    easterBellPivot.position.set(0.36, -0.04, 0);
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.14, 6), ironMat);
+    chain.position.y = -0.07;
+    easterBellPivot.add(chain);
+    const bellCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.18, 0.24, 12),
+      brassMat,
+    );
+    bellCone.position.y = -0.22;
+    easterBellPivot.add(bellCone);
+    const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), ironMat);
+    clapper.position.y = -0.34;
+    easterBellPivot.add(clapper);
+    bracket.add(easterBellPivot);
+    scene.add(bracket);
+  }
+
+  // 3. Basement Ritual Altar in NW Lab Corner (-11.25, BASEMENT_Y, -10.9)
+  const easterAltarIdolGroup = new THREE.Group();
+  const easterAltarGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x7f1d1d,
+    emissive: 0xdc2626,
+    emissiveIntensity: 0.25,
+    roughness: 0.3,
+  });
+  {
+    const altar = new THREE.Group();
+    altar.position.set(-11.25, BASEMENT_Y, -10.9);
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.48, 0.86, 8), stoneMat);
+    pedestal.position.y = 0.43;
+    altar.add(pedestal);
+    const runeRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.025, 6, 16),
+      easterAltarGlowMat,
+    );
+    runeRing.rotation.x = Math.PI / 2;
+    runeRing.position.y = 0.87;
+    altar.add(runeRing);
+
+    easterAltarIdolGroup.position.set(0, 0.88, 0);
+    easterAltarIdolGroup.visible = false;
+    const obsMat = new THREE.MeshStandardMaterial({ color: 0x16121b, roughness: 0.25, metalness: 0.4 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.26, 6), obsMat);
+    body.position.y = 0.13;
+    easterAltarIdolGroup.add(body);
+    const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), obsMat);
+    head.position.y = 0.31;
+    easterAltarIdolGroup.add(head);
+    const heart = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), easterAltarGlowMat);
+    heart.position.set(0.07, 0.18, 0.07);
+    easterAltarIdolGroup.add(heart);
+    altar.add(easterAltarIdolGroup);
+    scene.add(altar);
+  }
+
   return {
     fireLight,
     emberMesh,
@@ -1190,6 +1295,11 @@ export function buildManorFurniture(
       garageSwitchLedMat,
       carHeadlightMat,
       carHoodPivot,
+      easterPortraitPivot,
+      easterPortraitEyeMat,
+      easterBellPivot,
+      easterAltarIdolGroup,
+      easterAltarGlowMat,
     },
   };
 }

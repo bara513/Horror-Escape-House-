@@ -14,7 +14,7 @@
    - Waiting rooms (`status == 'waiting'`) are discoverable via `allow list`.
    - Creating a room requires `hostUid == request.auth.uid`, `status == 'waiting'`, `playerCount == 1`, and `outcome == 'none'`.
    - Terminal State Lock: finished rooms (`resource.data.status == 'finished'`) cannot be mutated.
-   - Host-authoritative updates control game state, `micEnabled` voice toggle, door/car escape progress, missions, and Granny synchronization; joining/leaving peers may only update `playerCount` and `updatedAt`.
+   - Host-authoritative updates control game state, `gameMode` (`classic`, `blackout`, `turbo`, `one_day`), `peaceful` non-competitive practice/explore rooms, `micEnabled` voice toggle, door/car escape progress, missions, secret Easter egg state, and Granny synchronization; joining/leaving peers may only update `playerCount` and `updatedAt`.
 
 4. **Room Subcollections (`/players/{playerId}`, `/events/{eventId}`, `/signals/{signalId}`)**:
    - Protected by Master Gate checks on single-document `get`/`create`/`update`/`delete` verifying parent room existence and membership.
@@ -22,3 +22,4 @@
    - Players can write only their own pose/skin/cage document (`request.auth.uid == playerId`).
    - Events are immutable append-only records (`allow update, delete: if false`) created by verified room members when the room is not finished.
    - WebRTC audio signals (`/signals/{signalId}`) can only be created when parent room `micEnabled == true` and `status != 'finished'`, read/listed by `targetUid == request.auth.uid`, and deleted once consumed by sender or recipient.
+

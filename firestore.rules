@@ -128,6 +128,7 @@ service cloud.firestore {
           'hostUid',
           'hostName',
           'difficulty',
+          'gameMode',
           'status',
           'playerCount',
           'maxPlayers',
@@ -158,6 +159,9 @@ service cloud.firestore {
           'missionBoiler',
           'missionChest',
           'missionLore',
+          'missionEasterPortrait',
+          'missionEasterBellCount',
+          'missionEasterCompleted',
           'openDoorIds',
           'pickedItemIds',
           'revealedItemIds',
@@ -170,6 +174,7 @@ service cloud.firestore {
           'hostUid',
           'hostName',
           'difficulty',
+          'gameMode',
           'status',
           'playerCount',
           'maxPlayers',
@@ -200,6 +205,9 @@ service cloud.firestore {
           'missionBoiler',
           'missionChest',
           'missionLore',
+          'missionEasterPortrait',
+          'missionEasterBellCount',
+          'missionEasterCompleted',
           'openDoorIds',
           'pickedItemIds',
           'revealedItemIds',
@@ -210,7 +218,8 @@ service cloud.firestore {
         && isValidString(data.roomCode, 4, 12)
         && isValidString(data.hostUid, 3, 128)
         && isValidString(data.hostName, 1, 40)
-        && data.difficulty in ['easy', 'normal', 'hard', 'nightmare']
+        && data.difficulty in ['peaceful', 'easy', 'normal', 'hard', 'nightmare']
+        && data.gameMode in ['classic', 'blackout', 'turbo', 'one_day']
         && data.status in ['waiting', 'playing', 'finished']
         && data.playerCount is int
         && data.playerCount >= 1
@@ -247,6 +256,11 @@ service cloud.firestore {
         && data.missionBoiler is bool
         && data.missionChest is bool
         && data.missionLore is bool
+        && data.missionEasterPortrait is bool
+        && data.missionEasterBellCount is int
+        && data.missionEasterBellCount >= 0
+        && data.missionEasterBellCount <= 3
+        && data.missionEasterCompleted is bool
         && data.openDoorIds is list
         && data.openDoorIds.size() <= 30
         && (data.openDoorIds.size() == 0 || (data.openDoorIds[0] is string && data.openDoorIds[0].size() <= 40))
@@ -319,7 +333,7 @@ service cloud.firestore {
         && data.roomId == roomId
         && data.senderUid == request.auth.uid
         && isValidString(data.senderName, 1, 40)
-        && data.type in ['door', 'unlock', 'mission', 'pickup', 'stun', 'escape', 'car_step', 'rescue', 'ping']
+        && data.type in ['door', 'unlock', 'mission', 'easter_bell', 'pickup', 'stun', 'escape', 'car_step', 'rescue', 'ping']
         && data.targetId is string
         && data.targetId.size() <= 64
         && data.createdAt == request.time;
@@ -435,6 +449,9 @@ service cloud.firestore {
               'missionBoiler',
               'missionChest',
               'missionLore',
+              'missionEasterPortrait',
+              'missionEasterBellCount',
+              'missionEasterCompleted',
               'openDoorIds',
               'pickedItemIds',
               'revealedItemIds',

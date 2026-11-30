@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { OnlineLobbyModal } from './components/OnlineLobbyModal';
+import { OfflineIndicator } from './components/PWAControls';
 import { ShopModal } from './components/ShopModal';
 import { StatusModals } from './components/StatusModals';
 import { TitleScreen } from './components/TitleScreen';
@@ -9,6 +10,7 @@ import { HorrorSceneManager, type OnlinePeerPose } from './game/sceneManager';
 import type {
   Difficulty,
   EscapeRouteId,
+  GameModeId,
   HudSnapshot,
   QuickPingId,
   ShopItemId,
@@ -46,6 +48,7 @@ import { VoiceChatManager, type VoiceStateSnapshot } from './services/voiceChat'
 const INITIAL_HUD: HudSnapshot = {
   gameState: 'title',
   difficulty: 'normal',
+  gameMode: 'classic',
   day: 1,
   maxDays: 5,
   elapsedSeconds: 0,
@@ -94,6 +97,9 @@ const INITIAL_HUD: HudSnapshot = {
     boilerFixed: false,
     chestMelted: false,
     loreFound: false,
+    easterPortrait: false,
+    easterBellCount: 0,
+    easterCompleted: false,
     grannyStunCount: 0,
   },
   missionChecklist: [],
@@ -265,7 +271,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onPingKey);
   }, [activeRoomId, hud.gameState, hud.readingLore, profile.displayName, showPingToast]);
 
-  // Reward +1 تختيمة whenever the player escapes
+  // Reward +1 تختيمة whenever the player escapes (disabled in peaceful practice mode)
   useEffect(() => {
     if (hud.gameState === 'playing') {
       escapeRecordedRef.current = false;
@@ -274,6 +280,7 @@ export default function App() {
     if (
       hud.gameState === 'gameover' &&
       hud.outcome === 'escaped' &&
+      hud.difficulty !== 'peaceful' &&
       !escapeRecordedRef.current
     ) {
       escapeRecordedRef.current = true;
@@ -281,7 +288,7 @@ export default function App() {
         .then((updated) => setProfile(updated))
         .catch((err) => console.error(err));
     }
-  }, [hud.gameState, hud.outcome, hud.elapsedSeconds, profile]);
+  }, [hud.gameState, hud.outcome, hud.difficulty, hud.elapsedSeconds, profile]);
 
   // Configure WebRTC Voice Chat Manager reactively whenever room / micEnabled / peers change
   useEffect(() => {
@@ -327,6 +334,7 @@ export default function App() {
           room.difficulty,
           role,
           getPerksFromProfile(profile),
+          room.gameMode ?? 'classic',
         );
       }
 
@@ -393,6 +401,10 @@ export default function App() {
   }, [activeRoomId, activeRoom?.status, isHost, profile, hud.heldItem]);
 
   const handleGoogleLogin = async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setAuthError('أنت بدون إنترنت حالياً — اختر المتابعة بدون حساب للعب محلياً.');
+      return;
+    }
     setAuthError(null);
     setAuthBusy(true);
     try {
@@ -442,11 +454,16 @@ export default function App() {
       hud.difficulty,
       'solo',
       getPerksFromProfile(profile),
+      hud.gameMode,
     );
   };
 
   const handleSelectDifficulty = (d: Difficulty) => {
     managerRef.current?.setDifficulty(d);
+  };
+
+  const handleSelectGameMode = (m: GameModeId) => {
+    managerRef.current?.setGameMode(m);
   };
 
   const handleToggleMute = () => {
@@ -455,12 +472,17 @@ export default function App() {
     }
   };
 
-  const handleCreateRoom = async (diff: Difficulty, micEnabled: boolean) => {
+  const handleCreateRoom = async (
+    diff: Difficulty,
+    micEnabled: boolean,
+    mode: GameModeId,
+  ) => {
     const mgr = managerRef.current;
     if (!mgr) return;
     mgr.setDifficulty(diff);
+    mgr.setGameMode(mode);
     const snap = mgr.getHostRoomSnapshot();
-    const room = await createOnlineRoom(profile, diff, snap, micEnabled);
+    const room = await createOnlineRoom(profile, diff, snap, micEnabled, mode);
     setActiveRoom(room);
   };
 
@@ -506,12 +528,14 @@ export default function App() {
       {hud.gameState === 'title' && (
         <TitleScreen
           difficulty={hud.difficulty}
+          gameMode={hud.gameMode}
           bestTimeSeconds={hud.bestTimeSeconds}
           profile={profile}
           accountChosen={accountChosen}
           authBusy={authBusy}
           authError={authError}
           onSelectDifficulty={handleSelectDifficulty}
+          onSelectGameMode={handleSelectGameMode}
           onStart={handleStartSolo}
           onGoogleLogin={handleGoogleLogin}
           onContinueGuest={handleContinueGuest}
@@ -548,6 +572,7 @@ export default function App() {
               hud.difficulty,
               activeRoom ? (isHost ? 'host' : 'client') : 'solo',
               getPerksFromProfile(profile),
+              hud.gameMode,
             )
           }
           onVirtualMove={(f, r) => managerRef.current?.setVirtualMove(f, r)}
@@ -569,6 +594,7 @@ export default function App() {
               hud.difficulty,
               'solo',
               getPerksFromProfile(profile),
+              hud.gameMode,
             );
           }}
           onTitle={() => {
@@ -602,6 +628,7 @@ export default function App() {
         <OnlineLobbyModal
           profile={profile}
           difficulty={hud.difficulty}
+          gameMode={hud.gameMode}
           activeRoom={activeRoom}
           roomPeers={roomPeers}
           voiceState={voiceState}
@@ -617,6 +644,12 @@ export default function App() {
           }}
         />
       )}
+
+      <OfflineIndicator
+        raiseAboveTouchControls={
+          hud.gameState === 'playing' && showMobileControls
+        }
+      />
     </main>
   );
 }

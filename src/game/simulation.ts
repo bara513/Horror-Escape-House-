@@ -12,6 +12,7 @@ import {
   ITEM_CATALOG,
   MISSION_INTERACTABLES,
   NAV_GRAPH,
+  ONE_DAY_CAGE_TIMER_SECONDS,
   PATROL_ROUTE,
   PLAYER_RADIUS,
   PLAYER_SPAWN,
@@ -20,6 +21,7 @@ import {
   PRISON_CAGE_SPAWN,
   STAIR_BOUNDS,
   STATIC_COLLIDERS,
+  TURBO_STUN_SECONDS,
   createInitialDoors,
   createInitialItems,
   createInitialTraps,
@@ -33,6 +35,7 @@ import type {
   Difficulty,
   DoorDef,
   EscapeRouteId,
+  GameModeId,
   HidingSpotDef,
   HudSnapshot,
   ItemId,
@@ -428,6 +431,7 @@ export interface SimulationOptions {
   onlineMode?: boolean;
   perks?: Partial<PlayerPerks>;
   preferredRoute?: EscapeRouteId;
+  gameMode?: GameModeId;
 }
 
 export function createSimulation(
@@ -435,6 +439,7 @@ export function createSimulation(
   initialGameState: SimulationState['gameState'] = 'title',
   options?: SimulationOptions,
 ): SimulationState {
+  const activeMode: GameModeId = options?.gameMode ?? 'classic';
   const firstPatrolNode = NODE_MAP.get(PATROL_ROUTE[0])!;
   const activePerks: PlayerPerks = {
     speedBoost: Boolean(options?.perks?.speedBoost),
@@ -458,11 +463,29 @@ export function createSimulation(
     starterHeld = 'decoy_vase';
   }
 
+  let startBanner =
+    'الجدة تتجول في الطابق العلوي الآن — اختر الهروب من الباب الرئيسي أو سيارة الكراج!';
+  if (difficulty === 'peaceful') {
+    startBanner =
+      'النمط المسالم نشط — المنزل آمن للاستكشاف والتدريب وحل الألغاز الخفية (بدون تختيمة).';
+  } else if (activeMode === 'blackout') {
+    startBanner =
+      'وضع الظلام الدامس! الكهرباء مقطوعة — اعتمد على كشافك بحذر شديد!';
+  } else if (activeMode === 'turbo') {
+    startBanner =
+      'وضع المطاردة السريعة! حركتك وحركة الجدة سريعة جداً وتخدير القوس ١٢ ثانية!';
+  } else if (activeMode === 'one_day') {
+    startBanner = options?.onlineMode
+      ? `وضع الفرصة الواحدة! وقت الإنقاذ في الزنزانة ${ONE_DAY_CAGE_TIMER_SECONDS} ثانية فقط!`
+      : 'وضع الفرصة الواحدة! يوم واحد فقط — أي خطأ يقود مباشرة لنهاية القبو!';
+  }
+
   return {
     gameState: initialGameState,
     difficulty,
+    gameMode: activeMode,
     day: 1,
-    maxDays: 5,
+    maxDays: activeMode === 'one_day' ? 1 : 5,
     elapsedSeconds: 0,
     outcome: 'none',
     escapeRouteUsed: 'none',
@@ -547,6 +570,9 @@ export function createSimulation(
       boilerFixed: false,
       chestMelted: false,
       loreFound: false,
+      easterPortrait: false,
+      easterBellCount: 0,
+      easterCompleted: false,
       grannyStunCount: 0,
     },
     doors: createInitialDoors(),
@@ -555,8 +581,7 @@ export function createSimulation(
     recentNoise: null,
     hitstopTimer: 0,
     trauma: 0,
-    bannerMessage:
-      'الجدة تتجول في الطابق العلوي الآن — اختر الهروب من الباب الرئيسي أو سيارة الكراج!',
+    bannerMessage: startBanner,
     bannerTimer: 5.5,
   };
 }
@@ -673,6 +698,10 @@ export function emitNoise(
   const effectiveRadius = radius * cfg.hearingMultiplier;
   sim.recentNoise = { x, y, z, radius: effectiveRadius, age: 0, labelAr };
   sim.player.noiseLevel = Math.min(1, Math.max(sim.player.noiseLevel, radius / 18));
+
+  if (sim.difficulty === 'peaceful') {
+    return;
+  }
 
   const distToGranny = Math.hypot(
     sim.granny.x - x,
@@ -811,6 +840,14 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
     if (def.id === 'boiler_unit' && sim.missions.boilerFixed) continue;
     if (def.id === 'rusted_chest' && sim.missions.chestMelted) continue;
     if (def.id === 'prison_cage' && !sim.anyTeammateCaged) continue;
+    if (def.id === 'easter_portrait' && sim.missions.easterPortrait) continue;
+    if (
+      def.id === 'easter_bell' &&
+      (!sim.missions.easterPortrait || sim.missions.easterBellCount >= 3)
+    ) {
+      continue;
+    }
+    if (def.id === 'easter_altar' && sim.missions.easterCompleted) continue;
 
     const dx = def.x - p.x;
     const dz = def.z - p.z;
@@ -863,6 +900,20 @@ export function findInteractTarget(sim: SimulationState): InteractTarget | null 
         } else if (def.id === 'prison_cage') {
           canActivate = true;
           promptAr = 'حرر زميلك من الزنزانة!';
+        } else if (def.id === 'easter_portrait') {
+          const inDarkCrouch = !p.flashlightOn && p.isCrouching;
+          canActivate = inDarkCrouch;
+          promptAr = inDarkCrouch
+            ? 'أمل اللوحة الملعونة في العتمة'
+            : 'اللوحة الملعونة — «لا أنظر لمن يقف تحت النور... اختبئ في العتمة واقترب منحنياً»';
+        } else if (def.id === 'easter_bell') {
+          canActivate = sim.missions.easterBellCount < 3;
+          promptAr = `اقرع جرس العلية الصدئ (${sim.missions.easterBellCount}/3)`;
+        } else if (def.id === 'easter_altar') {
+          canActivate = p.heldItem === 'cursed_idol';
+          promptAr = canActivate
+            ? 'ضع الصنم الملعون على مذبح الختم'
+            : 'مذبح الختم المحرّم — يحتاج: الصنم الملعون (مخبأ تحت الدرج الكبير)';
         } else if (def.id === 'escape_car') {
           if (p.heldItem === 'car_battery' && !sim.car.batteryInstalled) {
             canActivate = true;
@@ -1015,6 +1066,10 @@ export function stepSimulation(
     return events;
   }
 
+  const isPeaceful = sim.difficulty === 'peaceful';
+  const isTurbo = sim.gameMode === 'turbo';
+  const isOneDay = sim.gameMode === 'one_day';
+
   // 1. Real 3D Jumpscare Sequence -> Online Prisoner Cage OR Solo Day Transition / Day 5 Cutscene
   if (sim.jumpscareTimer > 0) {
     sim.jumpscareTimer = Math.max(0, sim.jumpscareTimer - dt);
@@ -1022,8 +1077,9 @@ export function stepSimulation(
     if (sim.jumpscareTimer === 0) {
       if (sim.onlineMode) {
         // Lock player inside the Basement Prisoner Cage for teammates to rescue!
+        const cageSecs = isOneDay ? ONE_DAY_CAGE_TIMER_SECONDS : CAGE_TIMER_SECONDS;
         sim.player.isCaged = true;
-        sim.player.cagedTimer = CAGE_TIMER_SECONDS;
+        sim.player.cagedTimer = cageSecs;
         sim.player.isDowned = false;
         sim.player.isHidden = false;
         sim.player.hiddenSpotId = null;
@@ -1051,7 +1107,7 @@ export function stepSimulation(
         );
         setBanner(
           sim,
-          `أمسكت بك الجدة وحبستك في زنزانة القبو! انتظر زملاءك لإنقاذك خلال ${CAGE_TIMER_SECONDS}ث!`,
+          `أمسكت بك الجدة وحبستك في زنزانة القبو! انتظر زملاءك لإنقاذك خلال ${cageSecs}ث!`,
           5.0,
         );
         events.push({
@@ -1411,6 +1467,76 @@ export function stepSimulation(
             y: target.def.y,
             z: target.def.z,
           });
+        } else if (target.def.id === 'easter_portrait' && target.canActivate) {
+          sim.missions.easterPortrait = true;
+          setBanner(
+            sim,
+            'انحرفت اللوحة وكُشف نقش سري: «ثلاث دقّات في العلية، ثم ابحث منحنياً تحت الدرج الكبير»!',
+            5.4,
+          );
+          events.push({
+            type: 'mission_step',
+            missionId: 'easter_portrait',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else if (target.def.id === 'easter_bell' && target.canActivate) {
+          sim.missions.easterBellCount = Math.min(3, sim.missions.easterBellCount + 1);
+          emitNoise(
+            sim,
+            target.def.x,
+            target.def.y,
+            target.def.z,
+            28.0,
+            'رنين جرس العلية العالي!',
+          );
+          if (sim.missions.easterBellCount >= 3) {
+            revealWorldItem(sim, 'item_cursed_idol');
+            setBanner(
+              sim,
+              'الدقّة الثالثة أيقظت الصنم الملعون! تسلّل منحنياً تحت الدرج الكبير لالتقاطه!',
+              5.4,
+            );
+          } else {
+            setBanner(
+              sim,
+              `قرعت الجرس (${sim.missions.easterBellCount}/3) — الصدى الصاخب لفت انتباه المنزل بأكمله!`,
+              3.8,
+            );
+          }
+          events.push({
+            type: 'easter_bell',
+            missionId: 'easter_bell',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
+        } else if (target.def.id === 'easter_altar' && target.canActivate) {
+          sim.missions.easterCompleted = true;
+          consumeHeldItem(sim);
+          if (!isPeaceful) {
+            sim.granny.state = 'stunned';
+            sim.granny.stunTimer = 60.0;
+            sim.granny.windupTimer = 0;
+            sim.granny.pathQueue = [];
+            sim.missions.grannyStunCount += 1;
+          }
+          sim.trauma = 0.4;
+          setBanner(
+            sim,
+            isPeaceful
+              ? 'اكتمل سر المذبح الملعون الخفي — انكشف الختم الأبدي للمنزل!'
+              : 'تحقق السر الأعظم! طاقة المذبح الملعون شلّت الجدة لمدة ٦٠ ثانية كاملة!',
+            5.8,
+          );
+          events.push({
+            type: 'mission_step',
+            missionId: 'easter_altar',
+            x: target.def.x,
+            y: target.def.y,
+            z: target.def.z,
+          });
         } else {
           setBanner(sim, target.promptAr, 3.2);
           events.push({ type: 'lock_rattle' });
@@ -1488,14 +1614,16 @@ export function stepSimulation(
 
         const dot = dist > 0.001 ? (tx * rayX + ty * rayY + tz * rayZ) / dist : 1;
         const hitOpen =
+          !isPeaceful &&
           dist < 17.5 &&
           dot > 0.85 &&
           g.state !== 'stunned' &&
           hasLineOfSight(p.x, p.y, p.z, g.x, g.y + 1.15, g.z, sim.doors);
 
         if (hitOpen) {
+          const stunSecs = isTurbo ? TURBO_STUN_SECONDS : 22.0;
           g.state = 'stunned';
-          g.stunTimer = 22.0;
+          g.stunTimer = stunSecs;
           g.windupTimer = 0;
           g.pathQueue = [];
           sim.missions.grannyStunCount += 1;
@@ -1503,12 +1631,18 @@ export function stepSimulation(
           sim.trauma = 0.22;
           setBanner(
             sim,
-            'إصابة مباشرة! الجدة فاقدة للوعي لمدة ٢٢ ثانية!',
+            `إصابة مباشرة! الجدة فاقدة للوعي لمدة ${stunSecs} ثانية!`,
             4.2,
           );
           events.push({ type: 'granny_stun', x: g.x, y: g.y + 1.0, z: g.z });
         } else {
-          setBanner(sim, 'أطلقت السهم ولم يصب الجدة — جاري إعادة التلقيم', 2.8);
+          setBanner(
+            sim,
+            isPeaceful
+              ? 'قوس التخدير — الجدة غائبة في النمط المسالم'
+              : 'أطلقت السهم ولم يصب الجدة — جاري إعادة التلقيم',
+            2.8,
+          );
         }
       }
     } else {
@@ -1566,7 +1700,7 @@ export function stepSimulation(
   for (let i = 0; i < sim.doors.length; i++) {
     const d = sim.doors[i];
     const targetOpen = d.isOpen ? 1 : 0;
-    d.openProgress += (targetOpen - d.openProgress) * Math.min(1, dt * 8);
+    d.openProgress += (targetOpen - d.openProgress) * Math.min(1, dt * (isTurbo ? 12 : 8));
     const col = getDoorCollider(d);
     if (col) activeColliders.push(col);
   }
@@ -1597,7 +1731,7 @@ export function stepSimulation(
     if (len > 0.01) {
       moveX /= len;
       moveZ /= len;
-      const speedMult = sim.activePerks.speedBoost ? 1.14 : 1.0;
+      const speedMult = (sim.activePerks.speedBoost ? 1.14 : 1.0) * (isTurbo ? 1.28 : 1.0);
       const speed = (p.isCrouching ? 2.15 : 4.05) * speedMult;
       const actorHeight = p.isCrouching ? 1.0 : 1.72;
       const nextPos = resolveCircleAABB(
@@ -1627,7 +1761,7 @@ export function stepSimulation(
     const targetEyeY = p.feetY + (p.isCrouching ? 1.0 : 1.65);
     p.y += (targetEyeY - p.y) * Math.min(1, dt * 12);
 
-    if (!p.isCrouching && !p.isCaged) {
+    if (!isPeaceful && !p.isCrouching && !p.isCaged) {
       for (let i = 0; i < sim.traps.length; i++) {
         const tr = sim.traps[i];
         if (!tr.triggered && Math.abs(p.feetY - tr.y) < 1.0) {
@@ -1652,7 +1786,7 @@ export function stepSimulation(
     if (sim.recentNoise.age > 4.0) sim.recentNoise = null;
   }
 
-  if (!skipGrannyAI) {
+  if (!skipGrannyAI && !isPeaceful) {
     stepGrannyAI(sim, dt, activeColliders, events);
   }
 
@@ -1933,12 +2067,15 @@ function stepGrannyAI(
       g.pathQueue.shift();
       g.stuckTimer = 0;
     } else if (distXZ > 0.001) {
+      const modeMult = sim.gameMode === 'turbo' ? 1.24 : 1.0;
       const speed =
         (g.state === 'chase'
           ? cfg.grannyChaseSpeed
           : g.state === 'investigate'
             ? cfg.grannyPatrolSpeed * 1.18
-            : cfg.grannyPatrolSpeed) * dayMult;
+            : cfg.grannyPatrolSpeed) *
+        dayMult *
+        modeMult;
 
       const nx = dx / distXZ;
       const nz = dz / distXZ;
@@ -2203,6 +2340,7 @@ export function getHudSnapshot(
   return {
     gameState: sim.gameState,
     difficulty: sim.difficulty,
+    gameMode: sim.gameMode,
     day: sim.day,
     maxDays: sim.maxDays,
     elapsedSeconds: sim.elapsedSeconds,

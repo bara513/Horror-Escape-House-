@@ -19,12 +19,15 @@ import {
   CAGE_TIMER_SECONDS,
   DIFFICULTY_CONFIGS,
   FLOOR_HEIGHT,
+  GAME_MODE_CONFIGS,
   GARAGE_SHUTTER_COLLIDER,
+  ONE_DAY_CAGE_TIMER_SECONDS,
   PLAYER_RADIUS,
   PLAYER_SPAWN,
   PRISON_CAGE_GATE_COLLIDER,
   PRISON_CAGE_SPAWN,
   STATIC_COLLIDERS,
+  TURBO_STUN_SECONDS,
 } from './houseLayout';
 
 const IDLE_INPUT: SimInput = {
@@ -517,4 +520,184 @@ test('Online co-op capture locks survivor inside Basement Prisoner Cage until te
   const rescueEvs = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
   assert.ok(rescueEvs.some((e) => e.type === 'rescue'));
 });
+
+test('Peaceful difficulty keeps Granny inert against proximity, noise, stun bow, and bear traps', () => {
+  const sim = createSimulation('peaceful', 'playing');
+  assert.equal(DIFFICULTY_CONFIGS.peaceful.labelAr, 'مسالم');
+
+  const initialGrannyX = sim.granny.x;
+  const initialGrannyZ = sim.granny.z;
+
+  // Put player right beside Granny in open sight
+  sim.player.x = initialGrannyX;
+  sim.player.feetY = FLOOR_HEIGHT;
+  sim.player.y = FLOOR_HEIGHT + 1.65;
+  sim.player.z = initialGrannyZ + 1.1;
+  sim.player.yaw = 0;
+
+  for (let i = 0; i < 15; i++) {
+    stepSimulation(sim, IDLE_INPUT, 0.04);
+  }
+  assert.equal(sim.granny.x, initialGrannyX);
+  assert.equal(sim.granny.z, initialGrannyZ);
+  assert.equal(sim.jumpscareTimer, 0);
+  assert.equal(sim.traps.length, 0);
+
+  // Loud noise does not alert Granny
+  emitNoise(sim, initialGrannyX, FLOOR_HEIGHT, initialGrannyZ + 2.0, 30.0, 'ضجيج اختبار');
+  assert.equal(sim.granny.state, 'patrol');
+
+  // Shooting stun bow does not stun Granny in peaceful mode
+  sim.player.heldItem = 'stun_bow';
+  sim.player.pitch = 0;
+  const bowEvents = stepSimulation(sim, { ...IDLE_INPUT, dropPressed: true }, 0.016);
+  assert.ok(bowEvents.some((e) => e.type === 'bow_shot'));
+  assert.equal(bowEvents.some((e) => e.type === 'granny_stun'), false);
+  assert.notEqual(sim.granny.state, 'stunned');
+});
+
+test('Game modes: blackout config, turbo speed + shorter 12s stun, and one_day single-life & 22s cage rules', () => {
+  const blackoutSim = createSimulation('normal', 'playing', { gameMode: 'blackout' });
+  assert.equal(blackoutSim.gameMode, 'blackout');
+  assert.equal(GAME_MODE_CONFIGS.blackout.labelAr, 'الظلام الدامس');
+
+  // Turbo mode speeds up player movement (~1.28x) and shortens stun duration to TURBO_STUN_SECONDS (12s)
+  const classicSim = createSimulation('normal', 'playing', { gameMode: 'classic' });
+  const turboSim = createSimulation('normal', 'playing', { gameMode: 'turbo' });
+  classicSim.player.x = 0;
+  classicSim.player.z = 5.0;
+  classicSim.player.yaw = 0;
+  turboSim.player.x = 0;
+  turboSim.player.z = 5.0;
+  turboSim.player.yaw = 0;
+
+  for (let i = 0; i < 10; i++) {
+    stepSimulation(classicSim, { ...IDLE_INPUT, moveForward: 1 }, 0.04);
+    stepSimulation(turboSim, { ...IDLE_INPUT, moveForward: 1 }, 0.04);
+  }
+  const classicDist = 5.0 - classicSim.player.z;
+  const turboDist = 5.0 - turboSim.player.z;
+  assert.ok(turboDist > classicDist * 1.24, `Expected ~1.28x turbo speed (${turboDist} vs ${classicDist})`);
+
+  turboSim.player.x = 0;
+  turboSim.player.feetY = 0;
+  turboSim.player.y = 1.65;
+  turboSim.player.z = 2.0;
+  turboSim.player.yaw = Math.PI;
+  turboSim.player.pitch = -0.05;
+  turboSim.player.heldItem = 'stun_bow';
+  turboSim.granny.x = 0;
+  turboSim.granny.y = 0;
+  turboSim.granny.z = 7.0;
+  turboSim.granny.state = 'chase';
+  stepSimulation(turboSim, { ...IDLE_INPUT, dropPressed: true }, 0.016);
+  assert.equal(turboSim.granny.state, 'stunned');
+  assert.ok(turboSim.granny.stunTimer <= TURBO_STUN_SECONDS && turboSim.granny.stunTimer > TURBO_STUN_SECONDS - 1);
+
+  // One-day solo mode: maxDays = 1, catching player plays execution cutscene after jumpscare
+  const oneDaySolo = createSimulation('normal', 'playing', { gameMode: 'one_day' });
+  assert.equal(oneDaySolo.maxDays, 1);
+  oneDaySolo.player.x = 0;
+  oneDaySolo.player.feetY = 0;
+  oneDaySolo.player.y = 1.65;
+  oneDaySolo.player.z = 1.0;
+  oneDaySolo.granny.x = 0;
+  oneDaySolo.granny.y = 0;
+  oneDaySolo.granny.z = 1.9;
+  oneDaySolo.granny.state = 'attack_windup';
+  oneDaySolo.granny.windupTimer = 0.01;
+  stepSimulation(oneDaySolo, IDLE_INPUT, 0.03);
+  assert.ok(oneDaySolo.jumpscareTimer > 0);
+  const jumpSteps = Math.ceil(JUMPSCARE_DURATION / 0.04) + 2;
+  for (let i = 0; i < jumpSteps; i++) {
+    stepSimulation(oneDaySolo, IDLE_INPUT, 0.04);
+  }
+  assert.ok(oneDaySolo.day5CutsceneTimer > 0, 'One-day mode should proceed directly to final execution cutscene');
+
+  // One-day online mode: prison cage countdown is ONE_DAY_CAGE_TIMER_SECONDS (22s)
+  const oneDayOnline = createSimulation('normal', 'playing', { onlineMode: true, gameMode: 'one_day' });
+  oneDayOnline.player.x = 0;
+  oneDayOnline.player.feetY = 0;
+  oneDayOnline.player.y = 1.65;
+  oneDayOnline.player.z = 1.0;
+  oneDayOnline.granny.x = 0;
+  oneDayOnline.granny.y = 0;
+  oneDayOnline.granny.z = 1.9;
+  oneDayOnline.granny.state = 'attack_windup';
+  oneDayOnline.granny.windupTimer = 0.01;
+  stepSimulation(oneDayOnline, IDLE_INPUT, 0.03);
+  for (let i = 0; i < jumpSteps; i++) {
+    stepSimulation(oneDayOnline, IDLE_INPUT, 0.04);
+  }
+  assert.equal(oneDayOnline.player.isCaged, true);
+  assert.ok(
+    oneDayOnline.player.cagedTimer <= ONE_DAY_CAGE_TIMER_SECONDS &&
+      oneDayOnline.player.cagedTimer > ONE_DAY_CAGE_TIMER_SECONDS - 1.5,
+  );
+});
+
+test('Hard 3-stage secret Easter Egg (dark crouched portrait -> 3x attic bell -> under-stair cursed idol -> basement altar 60s stun)', () => {
+  const sim = createSimulation('normal', 'playing');
+
+  // Hidden cursed idol starts unrevealed
+  const idolBefore = sim.items.find((i) => i.uid === 'item_cursed_idol')!;
+  assert.equal(idolBefore.revealed, false);
+
+  // Stage 1: Floor 1 Master Suite West wall portrait at (-11.2, FLOOR_HEIGHT + 1.35, 7.75)
+  sim.player.x = -9.8;
+  sim.player.feetY = FLOOR_HEIGHT;
+  sim.player.y = FLOOR_HEIGHT + 1.65;
+  sim.player.z = 7.75;
+  sim.player.yaw = Math.PI / 2; // facing -X
+
+  // With flashlight ON & standing, portrait gives riddle hint and does NOT unlock
+  sim.player.flashlightOn = true;
+  sim.player.isCrouching = false;
+  stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
+  assert.equal(sim.missions.easterPortrait, false);
+
+  // Flashlight OFF + crouching unlocks Stage 1
+  sim.player.flashlightOn = false;
+  sim.player.isCrouching = true;
+  const stage1Evs = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
+  assert.ok(stage1Evs.some((e) => e.type === 'mission_step' && e.missionId === 'easter_portrait'));
+  assert.equal(sim.missions.easterPortrait, true);
+
+  // Stage 2: Floor 1 Attic West wall bell at (-11.45, FLOOR_HEIGHT + 1.35, -7.5) rung 3 times
+  sim.player.x = -9.8;
+  sim.player.feetY = FLOOR_HEIGHT;
+  sim.player.y = FLOOR_HEIGHT + 1.0;
+  sim.player.z = -7.5;
+  sim.player.yaw = Math.PI / 2; // facing -X
+  for (let ring = 1; ring <= 3; ring++) {
+    const bellEvs = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
+    assert.ok(bellEvs.some((e) => e.type === 'easter_bell'));
+    assert.equal(sim.missions.easterBellCount, ring);
+  }
+  assert.equal(idolBefore.revealed, true);
+
+  // Pick up cursed_idol hidden under the Grand Staircase (0.0, 0.22, -7.6) while crouching
+  sim.player.x = 0.0;
+  sim.player.feetY = 0;
+  sim.player.y = 1.0;
+  sim.player.z = -6.8;
+  sim.player.isCrouching = true;
+  sim.player.yaw = 0; // facing -Z
+  stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
+  assert.equal(sim.player.heldItem, 'cursed_idol');
+
+  // Stage 3: Place idol on Basement NW Lab Altar (-11.15, BASEMENT_Y + 0.9, -10.9)
+  sim.player.x = -9.8;
+  sim.player.feetY = BASEMENT_Y;
+  sim.player.y = BASEMENT_Y + 1.0;
+  sim.player.z = -10.9;
+  sim.player.yaw = Math.PI / 2; // facing -X
+  const stage3Evs = stepSimulation(sim, { ...IDLE_INPUT, interactPressed: true }, 0.016);
+  assert.ok(stage3Evs.some((e) => e.type === 'mission_step' && e.missionId === 'easter_altar'));
+  assert.equal(sim.missions.easterCompleted, true);
+  assert.equal(sim.player.heldItem, null);
+  assert.equal(sim.granny.state, 'stunned');
+  assert.ok(sim.granny.stunTimer >= 59.5);
+});
+
 

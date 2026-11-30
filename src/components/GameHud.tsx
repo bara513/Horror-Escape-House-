@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { ITEM_CATALOG, QUICK_PING_META } from '../game/houseLayout';
+import {
+  DIFFICULTY_CONFIGS,
+  GAME_MODE_CONFIGS,
+  ITEM_CATALOG,
+  QUICK_PING_META,
+} from '../game/houseLayout';
 import type { EscapeRouteId, HudSnapshot, QuickPingId } from '../game/types';
 import type { VoiceStateSnapshot } from '../services/voiceChat';
 import { ItemSvgIcon, LockSocketIcon } from './ItemIcons';
@@ -95,7 +100,8 @@ export function GameHud({
   const [missionsOpen, setMissionsOpen] = useState(false);
 
   const inDanger =
-    hud.grannyAlertState === 'chase' || hud.grannyAlertState === 'attack_windup';
+    hud.difficulty !== 'peaceful' &&
+    (hud.grannyAlertState === 'chase' || hud.grannyAlertState === 'attack_windup');
   const completedMissions = hud.missionChecklist.filter((m) => m.completed).length;
   const inCinematicOverlay =
     hud.jumpscareActive || hud.day5CutsceneActive || hud.dayTransitionActive;
@@ -251,6 +257,28 @@ export function GameHud({
                   >
                     سيارة الكراج
                   </button>
+                  {(hud.difficulty === 'peaceful' || hud.gameMode !== 'classic') && (
+                    <span
+                      data-testid="hud-mode-badge"
+                      className="px-2 py-0.5 rounded border text-[10px] font-extrabold pointer-events-none"
+                      style={{
+                        backgroundColor:
+                          hud.difficulty === 'peaceful'
+                            ? 'rgba(16, 62, 42, 0.88)'
+                            : 'rgba(38, 26, 14, 0.88)',
+                        borderColor:
+                          hud.difficulty === 'peaceful'
+                            ? '#34d399'
+                            : '#f4c44e',
+                        color: hud.difficulty === 'peaceful' ? '#a7f3d0' : '#fde68a',
+                      }}
+                    >
+                      {DIFFICULTY_CONFIGS[hud.difficulty].labelAr}
+                      {hud.gameMode !== 'classic'
+                        ? ` · ${GAME_MODE_CONFIGS[hud.gameMode].labelAr}`
+                        : ''}
+                    </span>
+                  )}
                 </div>
 
                 {/* Active Route Progress Sockets */}
@@ -479,6 +507,30 @@ export function GameHud({
                     }}
                   >
                     الجدة غائبة عن الوعي: {hud.grannyStunSeconds}ث
+                  </div>
+                )}
+
+                {(hud.missions.easterPortrait ||
+                  hud.missions.easterBellCount > 0 ||
+                  hud.missions.easterCompleted) && (
+                  <div
+                    data-testid="hud-easter-badge"
+                    className="px-2.5 py-0.5 sm:py-1 rounded border text-[10px] sm:text-[11px] font-extrabold"
+                    style={{
+                      backgroundColor: hud.missions.easterCompleted
+                        ? 'rgba(54, 18, 66, 0.92)'
+                        : 'rgba(32, 18, 38, 0.9)',
+                      borderColor: hud.missions.easterCompleted ? '#f4c44e' : '#c084fc',
+                      color: hud.missions.easterCompleted ? '#fef08a' : '#e9d5ff',
+                    }}
+                  >
+                    {hud.missions.easterCompleted
+                      ? '✓ اكتمل لغز المذبح الملعون الخفي'
+                      : hud.missions.easterBellCount >= 3
+                        ? 'السر الخفي: الصنم ظهر تحت الدرج!'
+                        : hud.missions.easterBellCount > 0
+                          ? `السر الخفي: الجرس (${hud.missions.easterBellCount}/3)`
+                          : 'السر الخفي: انكشف نقش اللوحة!'}
                   </div>
                 )}
               </div>

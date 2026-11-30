@@ -1,6 +1,8 @@
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type Difficulty = 'easy' | 'normal' | 'hard' | 'nightmare';
+export type Difficulty = 'peaceful' | 'easy' | 'normal' | 'hard' | 'nightmare';
+
+export type GameModeId = 'classic' | 'blackout' | 'turbo' | 'one_day';
 
 export type ItemId =
   | 'hammer'
@@ -16,7 +18,8 @@ export type ItemId =
   | 'chemical_acid'
   | 'car_fuel'
   | 'car_key'
-  | 'car_battery';
+  | 'car_battery'
+  | 'cursed_idol';
 
 export type LockId = 'plank' | 'wire' | 'padlock' | 'master';
 
@@ -51,7 +54,10 @@ export type MissionTargetId =
   | 'lore_note'
   | 'escape_car'
   | 'garage_switch'
-  | 'prison_cage';
+  | 'prison_cage'
+  | 'easter_portrait'
+  | 'easter_bell'
+  | 'easter_altar';
 
 export type GrannyBehaviorState =
   | 'patrol'
@@ -141,6 +147,9 @@ export interface MissionProgress {
   boilerFixed: boolean;
   chestMelted: boolean;
   loreFound: boolean;
+  easterPortrait: boolean;
+  easterBellCount: number;
+  easterCompleted: boolean;
   grannyStunCount: number;
 }
 
@@ -238,6 +247,7 @@ export interface GrannyState {
 export interface SimulationState {
   gameState: GameState;
   difficulty: Difficulty;
+  gameMode: GameModeId;
   day: number;
   maxDays: number;
   elapsedSeconds: number;
@@ -276,6 +286,7 @@ export interface MissionStepSummary {
 export interface HudSnapshot {
   gameState: GameState;
   difficulty: Difficulty;
+  gameMode: GameModeId;
   day: number;
   maxDays: number;
   elapsedSeconds: number;
@@ -336,6 +347,7 @@ export interface SimEvent {
     | 'granny_stun'
     | 'bow_shot'
     | 'mission_step'
+    | 'easter_bell'
     | 'car_step'
     | 'caged'
     | 'rescue'

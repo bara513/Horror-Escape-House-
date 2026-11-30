@@ -4,6 +4,7 @@ import type {
   Difficulty,
   DifficultyConfig,
   DoorDef,
+  GameModeId,
   HidingSpotDef,
   ItemId,
   MissionInteractableDef,
@@ -23,6 +24,8 @@ export const PLAYER_RADIUS = 0.36;
 export const GRANNY_RADIUS = 0.36;
 
 export const CAGE_TIMER_SECONDS = 45;
+export const ONE_DAY_CAGE_TIMER_SECONDS = 22;
+export const TURBO_STUN_SECONDS = 12;
 
 export const PRISON_CAGE_SPAWN = {
   x: -10.85,
@@ -145,6 +148,16 @@ export function resolveActorElevation(
 }
 
 export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
+  peaceful: {
+    id: 'peaceful',
+    labelAr: 'مسالم',
+    grannyPatrolSpeed: 0,
+    grannyChaseSpeed: 0,
+    sightRange: 0,
+    sightFovCos: 1,
+    hearingMultiplier: 0,
+    trapCount: 0,
+  },
   easy: {
     id: 'easy',
     labelAr: 'سهل',
@@ -184,6 +197,35 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
     sightFovCos: 0.22,
     hearingMultiplier: 1.5,
     trapCount: 6,
+  },
+};
+
+export interface GameModeMeta {
+  id: GameModeId;
+  labelAr: string;
+  shortDescAr: string;
+}
+
+export const GAME_MODE_CONFIGS: Record<GameModeId, GameModeMeta> = {
+  classic: {
+    id: 'classic',
+    labelAr: 'الكلاسيكي',
+    shortDescAr: '٥ أيام كاملة، إضاءة اعتيادية وتحدٍ متوازن',
+  },
+  blackout: {
+    id: 'blackout',
+    labelAr: 'الظلام الدامس',
+    shortDescAr: 'انقطاع تام للكهرباء — كشافك هو مصدر ضوئك الوحيد!',
+  },
+  turbo: {
+    id: 'turbo',
+    labelAr: 'المطاردة السريعة',
+    shortDescAr: 'سرعة عالية لك وللجدة وتخدير أقصر (١٢ث)',
+  },
+  one_day: {
+    id: 'one_day',
+    labelAr: 'الفرصة الواحدة',
+    shortDescAr: 'يوم واحد فقط فردي أو سجن سريع (٢٢ث) أونلاين!',
   },
 };
 
@@ -333,6 +375,10 @@ export const ITEM_CATALOG: Record<ItemId, { nameAr: string; hintAr: string }> = 
   car_key: {
     nameAr: 'مفتاح السيارة',
     hintAr: 'شغّل به سيارة الهروب في الكراج للهرب بديلاً عن الباب الرئيسي',
+  },
+  cursed_idol: {
+    nameAr: 'التمثال الملعون',
+    hintAr: 'أثر قديم سقط تحت الدرج — ضعه على مذبح الختم في مختبر القبو!',
   },
   decoy_vase: {
     nameAr: 'مزهرية قديمة',
@@ -679,6 +725,30 @@ export const MISSION_INTERACTABLES: MissionInteractableDef[] = [
     y: BASEMENT_Y + 1.1,
     z: 5.5,
   },
+  {
+    id: 'easter_portrait',
+    nameAr: 'اللوحة الملعونة',
+    floor: 1,
+    x: -11.2,
+    y: FLOOR_HEIGHT + 1.35,
+    z: 7.75,
+  },
+  {
+    id: 'easter_bell',
+    nameAr: 'جرس العلية الصدئ',
+    floor: 1,
+    x: -11.45,
+    y: FLOOR_HEIGHT + 1.35,
+    z: -7.5,
+  },
+  {
+    id: 'easter_altar',
+    nameAr: 'مذبح الختم المحرّم',
+    floor: -1,
+    x: -11.15,
+    y: BASEMENT_Y + 0.9,
+    z: -10.9,
+  },
 ];
 
 export function createInitialDoors(): DoorDef[] {
@@ -853,6 +923,17 @@ export function createInitialItems(): WorldItem[] {
       z: -11.0,
       pickedUp: false,
       revealed: false, // Revealed when clock_cog is installed in grandfather_clock
+    },
+    {
+      uid: 'item_cursed_idol',
+      itemId: 'cursed_idol',
+      nameAr: ITEM_CATALOG.cursed_idol.nameAr,
+      hintAr: ITEM_CATALOG.cursed_idol.hintAr,
+      x: 0.0,
+      y: 0.22,
+      z: -7.6,
+      pickedUp: false,
+      revealed: false, // Revealed under Grand Staircase after ringing Attic Bell 3 times
     },
     // Decoys
     {

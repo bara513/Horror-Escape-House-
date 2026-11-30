@@ -1,3 +1,4 @@
+import { DIFFICULTY_CONFIGS, GAME_MODE_CONFIGS } from '../game/houseLayout';
 import type { HudSnapshot } from '../game/types';
 
 interface StatusModalsProps {
@@ -34,8 +35,9 @@ export function StatusModals({
             اللعبة متوقفة
           </h2>
           <p className="text-xs font-semibold text-[#a99880] mb-5">
-            اليوم {hud.day} من {hud.maxDays} · الأقفال{' '}
-            <span dir="ltr">{hud.locksUnlockedCount}/4</span> · المهام{' '}
+            {DIFFICULTY_CONFIGS[hud.difficulty].labelAr} ·{' '}
+            {GAME_MODE_CONFIGS[hud.gameMode].labelAr} · اليوم {hud.day} من {hud.maxDays} ·
+            الأقفال <span dir="ltr">{hud.locksUnlockedCount}/4</span> · المهام{' '}
             <span dir="ltr">{completedMissions}/{hud.missionChecklist.length || 7}</span>
           </p>
 
@@ -121,9 +123,23 @@ export function StatusModals({
                 : 'أمسكت بك الجدة للمرة الأخيرة ولم تتمكن من الهروب.'}
           </p>
 
-          {escaped && (
+          {escaped && hud.difficulty === 'peaceful' && (
             <div
-              className="mb-4 px-3 py-2 rounded border text-xs font-extrabold"
+              data-testid="gameover-peaceful-note"
+              className="mb-3 px-3 py-2 rounded border text-xs font-extrabold"
+              style={{
+                backgroundColor: 'rgba(16, 62, 42, 0.35)',
+                borderColor: '#34d399',
+                color: '#a7f3d0',
+              }}
+            >
+              أنهيت الجولة في النمط المسالم — هذا النمط للاستكشاف والتدريب ولا يمنح تختيمة.
+            </div>
+          )}
+
+          {escaped && hud.difficulty !== 'peaceful' && (
+            <div
+              className="mb-3 px-3 py-2 rounded border text-xs font-extrabold"
               style={{
                 backgroundColor: 'rgba(22, 101, 52, 0.3)',
                 borderColor: '#4ade80',
@@ -131,6 +147,20 @@ export function StatusModals({
               }}
             >
               +١ تختيمة أُضيفت لرصيدك — افتح المتجر لشراء القدرات والسكنات والحجاب!
+            </div>
+          )}
+
+          {hud.missions.easterCompleted && (
+            <div
+              data-testid="gameover-easter-badge"
+              className="mb-4 px-3 py-2 rounded border text-xs font-extrabold"
+              style={{
+                backgroundColor: 'rgba(62, 18, 74, 0.45)',
+                borderColor: '#d4a24c',
+                color: '#f5d0fe',
+              }}
+            >
+              ★ إنجاز نادر: حللت اللغز السري الأصعب وفككت ختم المذبح الملعون!
             </div>
           )}
 

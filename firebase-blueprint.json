@@ -52,7 +52,8 @@
         "roomCode": { "type": "string" },
         "hostUid": { "type": "string" },
         "hostName": { "type": "string" },
-        "difficulty": { "type": "string", "enum": ["easy", "normal", "hard", "nightmare"] },
+        "difficulty": { "type": "string", "enum": ["peaceful", "easy", "normal", "hard", "nightmare"] },
+        "gameMode": { "type": "string", "enum": ["classic", "blackout", "turbo", "one_day"] },
         "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
         "playerCount": { "type": "integer" },
         "maxPlayers": { "type": "integer" },
@@ -83,6 +84,9 @@
         "missionBoiler": { "type": "boolean" },
         "missionChest": { "type": "boolean" },
         "missionLore": { "type": "boolean" },
+        "missionEasterPortrait": { "type": "boolean" },
+        "missionEasterBellCount": { "type": "integer" },
+        "missionEasterCompleted": { "type": "boolean" },
         "openDoorIds": { "type": "array", "items": { "type": "string" } },
         "pickedItemIds": { "type": "array", "items": { "type": "string" } },
         "revealedItemIds": { "type": "array", "items": { "type": "string" } },
@@ -95,6 +99,7 @@
         "hostUid",
         "hostName",
         "difficulty",
+        "gameMode",
         "status",
         "playerCount",
         "maxPlayers",
@@ -125,6 +130,9 @@
         "missionBoiler",
         "missionChest",
         "missionLore",
+        "missionEasterPortrait",
+        "missionEasterBellCount",
+        "missionEasterCompleted",
         "openDoorIds",
         "pickedItemIds",
         "revealedItemIds",
@@ -181,7 +189,7 @@
         "senderName": { "type": "string" },
         "type": {
           "type": "string",
-          "enum": ["door", "unlock", "mission", "pickup", "stun", "escape", "car_step", "rescue", "ping"]
+          "enum": ["door", "unlock", "mission", "easter_bell", "pickup", "stun", "escape", "car_step", "rescue", "ping"]
         },
         "targetId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }

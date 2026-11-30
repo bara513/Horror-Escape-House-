@@ -28,6 +28,7 @@ import type {
 import type {
   Difficulty,
   EscapeRouteId,
+  GameModeId,
   PlayerPerks,
   PlayerSkinId,
   ShopItemId,
@@ -67,6 +68,7 @@ export interface OnlineRoomRecord {
   hostUid: string;
   hostName: string;
   difficulty: Difficulty;
+  gameMode: GameModeId;
   status: 'waiting' | 'playing' | 'finished';
   playerCount: number;
   maxPlayers: number;
@@ -97,6 +99,9 @@ export interface OnlineRoomRecord {
   missionBoiler: boolean;
   missionChest: boolean;
   missionLore: boolean;
+  missionEasterPortrait: boolean;
+  missionEasterBellCount: number;
+  missionEasterCompleted: boolean;
   openDoorIds: string[];
   pickedItemIds: string[];
   revealedItemIds: string[];
@@ -456,6 +461,7 @@ export async function createOnlineRoom(
   difficulty: Difficulty,
   initialHostSnap: OnlineHostRoomSnapshot,
   micEnabled = false,
+  gameMode: GameModeId = 'classic',
 ): Promise<OnlineRoomRecord> {
   const { roomId, roomCode } = generateRoomIdAndCode();
   const path = `rooms/${roomId}`;
@@ -465,6 +471,7 @@ export async function createOnlineRoom(
     hostUid: profile.uid,
     hostName: profile.displayName.slice(0, 40),
     difficulty,
+    gameMode,
     status: 'waiting',
     playerCount: 1,
     maxPlayers: 4,
@@ -495,6 +502,9 @@ export async function createOnlineRoom(
     missionBoiler: initialHostSnap.missions.boilerFixed,
     missionChest: initialHostSnap.missions.chestMelted,
     missionLore: initialHostSnap.missions.loreFound,
+    missionEasterPortrait: initialHostSnap.missions.easterPortrait,
+    missionEasterBellCount: initialHostSnap.missions.easterBellCount,
+    missionEasterCompleted: initialHostSnap.missions.easterCompleted,
     openDoorIds: initialHostSnap.openDoorIds.slice(0, 30),
     pickedItemIds: initialHostSnap.pickedItemIds.slice(0, 20),
     revealedItemIds: initialHostSnap.revealedItemIds.slice(0, 20),
@@ -810,6 +820,9 @@ export async function pushHostWorldSnapshot(
       missionBoiler: snap.missions.boilerFixed,
       missionChest: snap.missions.chestMelted,
       missionLore: snap.missions.loreFound,
+      missionEasterPortrait: snap.missions.easterPortrait,
+      missionEasterBellCount: snap.missions.easterBellCount,
+      missionEasterCompleted: snap.missions.easterCompleted,
       openDoorIds: snap.openDoorIds.slice(0, 30),
       pickedItemIds: snap.pickedItemIds.slice(0, 20),
       revealedItemIds: snap.revealedItemIds.slice(0, 20),
@@ -895,6 +908,7 @@ export async function leaveOnlineRoom(
 export function roomRecordToHostSnapshot(r: OnlineRoomRecord): OnlineHostRoomSnapshot {
   return {
     day: r.day,
+    gameMode: r.gameMode ?? 'classic',
     outcome: r.outcome,
     escapeRouteUsed: r.escapeRouteUsed ?? 'none',
     granny: {
@@ -926,6 +940,9 @@ export function roomRecordToHostSnapshot(r: OnlineRoomRecord): OnlineHostRoomSna
       boilerFixed: r.missionBoiler,
       chestMelted: r.missionChest,
       loreFound: r.missionLore,
+      easterPortrait: Boolean(r.missionEasterPortrait),
+      easterBellCount: Number(r.missionEasterBellCount ?? 0),
+      easterCompleted: Boolean(r.missionEasterCompleted),
     },
     openDoorIds: r.openDoorIds ?? [],
     pickedItemIds: r.pickedItemIds ?? [],

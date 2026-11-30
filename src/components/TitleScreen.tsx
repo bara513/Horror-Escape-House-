@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
-import { DIFFICULTY_CONFIGS } from '../game/houseLayout';
-import type { Difficulty } from '../game/types';
+import { DIFFICULTY_CONFIGS, GAME_MODE_CONFIGS } from '../game/houseLayout';
+import type { Difficulty, GameModeId } from '../game/types';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { PlayerCloudProfile } from '../services/gameCloud';
+import { PWAInstallButton } from './PWAControls';
 
 interface TitleScreenProps {
   difficulty: Difficulty;
+  gameMode: GameModeId;
   bestTimeSeconds: number | null;
   profile: PlayerCloudProfile;
   accountChosen: boolean;
   authBusy: boolean;
   authError: string | null;
   onSelectDifficulty: (d: Difficulty) => void;
+  onSelectGameMode: (m: GameModeId) => void;
   onStart: () => void;
   onGoogleLogin: () => Promise<void>;
   onContinueGuest: () => void;
@@ -21,12 +25,14 @@ interface TitleScreenProps {
 
 export function TitleScreen({
   difficulty,
+  gameMode,
   bestTimeSeconds,
   profile,
   accountChosen,
   authBusy,
   authError,
   onSelectDifficulty,
+  onSelectGameMode,
   onStart,
   onGoogleLogin,
   onContinueGuest,
@@ -35,6 +41,7 @@ export function TitleScreen({
   onOpenOnline,
 }: TitleScreenProps) {
   const [signingOut, setSigningOut] = useState(false);
+  const { isOnline, offlineCacheReady } = useOnlineStatus();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -49,7 +56,8 @@ export function TitleScreen({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onStart]);
 
-  const difficulties: Difficulty[] = ['easy', 'normal', 'hard', 'nightmare'];
+  const difficulties: Difficulty[] = ['peaceful', 'easy', 'normal', 'hard', 'nightmare'];
+  const gameModes: GameModeId[] = ['classic', 'blackout', 'turbo', 'one_day'];
   const effectiveBest =
     bestTimeSeconds !== null
       ? bestTimeSeconds
@@ -129,6 +137,27 @@ export function TitleScreen({
                 أفضل زمن هروب: {effectiveBest} ثانية
               </div>
             )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(offlineCacheReady || !isOnline) && (
+              <div
+                data-testid="local-ready-badge"
+                className="px-3 py-1.5 rounded border text-[11px] font-extrabold"
+                style={{
+                  backgroundColor: isOnline
+                    ? 'rgba(16, 44, 32, 0.85)'
+                    : 'rgba(46, 30, 12, 0.9)',
+                  borderColor: isOnline
+                    ? 'rgba(52, 211, 153, 0.45)'
+                    : 'rgba(245, 158, 11, 0.6)',
+                  color: isOnline ? '#a7f3d0' : '#fde68a',
+                }}
+              >
+                {isOnline ? 'جاهزة للعب محلياً بدون نت' : 'بدون إنترنت · وضع اللعب المحلي'}
+              </div>
+            )}
+            <PWAInstallButton />
           </div>
         </div>
 
@@ -260,6 +289,7 @@ export function TitleScreen({
               {difficulties.map((d) => {
                 const active = difficulty === d;
                 const isNightmare = d === 'nightmare';
+                const isPeaceful = d === 'peaceful';
                 return (
                   <button
                     key={d}
@@ -269,27 +299,82 @@ export function TitleScreen({
                       e.currentTarget.blur();
                       onSelectDifficulty(d);
                     }}
-                    className="px-3 sm:px-4 py-1.5 sm:py-2 rounded border text-xs sm:text-sm font-bold transition-colors duration-150 cursor-pointer"
+                    className="px-3 sm:px-3.5 py-1.5 sm:py-2 rounded border text-xs sm:text-sm font-bold transition-colors duration-150 cursor-pointer"
                     style={{
                       backgroundColor: active
-                        ? isNightmare
-                          ? 'rgba(102, 16, 48, 0.96)'
-                          : 'rgba(138, 28, 28, 0.92)'
+                        ? isPeaceful
+                          ? 'rgba(16, 82, 54, 0.94)'
+                          : isNightmare
+                            ? 'rgba(102, 16, 48, 0.96)'
+                            : 'rgba(138, 28, 28, 0.92)'
                         : 'rgba(20, 16, 14, 0.85)',
                       borderColor: active
-                        ? isNightmare
-                          ? '#f43f5e'
-                          : '#d97757'
-                        : isNightmare
-                          ? 'rgba(190, 18, 60, 0.45)'
-                          : 'rgba(130, 108, 86, 0.35)',
-                      color: active ? '#fff5eb' : isNightmare ? '#fda4af' : '#cfc3ae',
+                        ? isPeaceful
+                          ? '#34d399'
+                          : isNightmare
+                            ? '#f43f5e'
+                            : '#d97757'
+                        : isPeaceful
+                          ? 'rgba(52, 211, 153, 0.35)'
+                          : isNightmare
+                            ? 'rgba(190, 18, 60, 0.45)'
+                            : 'rgba(130, 108, 86, 0.35)',
+                      color: active
+                        ? '#fff5eb'
+                        : isPeaceful
+                          ? '#6ee7b7'
+                          : isNightmare
+                            ? '#fda4af'
+                            : '#cfc3ae',
                     }}
                   >
                     {DIFFICULTY_CONFIGS[d].labelAr}
                   </button>
                 );
               })}
+            </div>
+            {difficulty === 'peaceful' && (
+              <div className="text-[11px] font-bold text-[#6ee7b7] mt-1">
+                النمط المسالم: استكشف المنزل وحل الألغاز دون الجدة أو الفخاخ (للتدريب ولا يحتسب تختيمة).
+              </div>
+            )}
+          </div>
+
+          {/* Game Mode Selector */}
+          <div>
+            <div className="text-[11px] sm:text-xs font-bold text-[#bfb29b] mb-1.5">
+              نمط اللعب (مودات الأوفلاين)
+            </div>
+            <div className="flex flex-wrap gap-1.5 sm:gap-2">
+              {gameModes.map((m) => {
+                const active = gameMode === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    data-testid={`mode-${m}`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSelectGameMode(m);
+                    }}
+                    className="px-3 sm:px-3.5 py-1.5 rounded border text-xs font-bold transition-colors duration-150 cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? 'rgba(58, 40, 18, 0.94)'
+                        : 'rgba(20, 16, 14, 0.85)',
+                      borderColor: active
+                        ? '#f4c44e'
+                        : 'rgba(130, 108, 86, 0.35)',
+                      color: active ? '#fef3c7' : '#cfc3ae',
+                    }}
+                  >
+                    {GAME_MODE_CONFIGS[m].labelAr}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-[11px] font-semibold text-[#d9b87c] mt-1">
+              {GAME_MODE_CONFIGS[gameMode].shortDescAr}
             </div>
           </div>
 
@@ -341,18 +426,21 @@ export function TitleScreen({
             <button
               type="button"
               data-testid="open-online-btn"
+              disabled={!isOnline}
+              title={!isOnline ? 'الأونلاين يتطلب اتصالاً بالإنترنت — اللعب الفردي يعمل محلياً' : undefined}
               onClick={(e) => {
                 e.currentTarget.blur();
+                if (!isOnline) return;
                 onOpenOnline();
               }}
-              className="px-4 sm:px-5 py-2.5 sm:py-3 rounded border text-xs sm:text-sm font-extrabold cursor-pointer flex items-center gap-1.5"
+              className="px-4 sm:px-5 py-2.5 sm:py-3 rounded border text-xs sm:text-sm font-extrabold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               style={{
                 backgroundColor: 'rgba(20, 26, 36, 0.92)',
                 borderColor: 'rgba(147, 197, 253, 0.55)',
                 color: '#e0f2fe',
               }}
             >
-              <span>الأونلاين</span>
+              <span>{isOnline ? 'الأونلاين' : 'الأونلاين (يتطلب نت)'}</span>
             </button>
           </div>
         </div>

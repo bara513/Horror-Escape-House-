@@ -228,6 +228,21 @@ export function ItemSvgIcon({
           <path d="M10.5 12H21M16.5 12V15M19.5 12V15" stroke="#e2e8f0" strokeWidth="2.2" strokeLinecap="round" />
         </svg>
       );
+    case 'cursed_idol':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <path
+            d="M8 20L9 11L7 8L12 3.5L17 8L15 11L16 20H8Z"
+            fill="#1f1624"
+            stroke="#c084fc"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+          />
+          <polygon points="12,6.5 14,9.5 12,12.5 10,9.5" fill="#dc2626" />
+          <circle cx="12" cy="9.5" r="1" fill="#fecaca" />
+          <path d="M7 20H17" stroke="#d4a24c" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
   }
 }
 

@@ -1523,6 +1523,37 @@ export function buildItemModel(itemId: ItemId): THREE.Group {
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.035), steelMat);
     blade.position.set(0.06, 0.03, 0);
     g.add(blade);
+  } else if (itemId === 'cursed_idol') {
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x16121b,
+      roughness: 0.25,
+      metalness: 0.4,
+    });
+    const crimsonGemMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      emissive: 0x991b1b,
+      emissiveIntensity: 1.5,
+      roughness: 0.15,
+      metalness: 0.2,
+    });
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.08, 8), obsidianMat);
+    plinth.position.y = 0.04;
+    g.add(plinth);
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.09, 0.22, 6), obsidianMat);
+    torso.position.y = 0.19;
+    g.add(torso);
+    const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), obsidianMat);
+    head.position.y = 0.35;
+    g.add(head);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), crimsonGemMat);
+    core.position.set(0, 0.22, 0.065);
+    g.add(core);
+    for (const sx of [-0.06, 0.06]) {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.09, 5), goldMat);
+      horn.position.set(sx, 0.43, 0);
+      horn.rotation.z = sx < 0 ? 0.4 : -0.4;
+      g.add(horn);
+    }
   } else {
     // Decoy Vase via LatheGeometry
     const pts = [

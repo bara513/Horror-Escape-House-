@@ -118,6 +118,9 @@ export class HorrorAudioEngine {
       case 'mission_step':
         this.playMissionStep();
         break;
+      case 'easter_bell':
+        this.playEasterBell();
+        break;
       case 'car_step':
         this.playCarStep(ev.carStepId);
         break;
@@ -481,6 +484,24 @@ export class HorrorAudioEngine {
     if (!this.ctx) return;
     this.playThump(68, 0.28, 0.28);
     this.playClick(410, 0.18);
+  }
+
+  private playEasterBell(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [220, 440, 659.25, 880].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(idx === 0 ? 0.18 : 0.09 / idx, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 1.1);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.15);
+    });
   }
 
   public dispose(): void {

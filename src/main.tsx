@@ -1,7 +1,57 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+
+if ('serviceWorker' in navigator) {
+  registerSW({ immediate: true });
+  if (import.meta.env.DEV) {
+    const warmDevCache = async () => {
+      if (!navigator.onLine || !navigator.serviceWorker.controller) return;
+      const origin = window.location.origin;
+      const entries = performance
+        .getEntriesByType('resource')
+        .map((e) => e.name)
+        .filter(
+          (u) =>
+            u.startsWith(origin) &&
+            !u.includes('/api/') &&
+            !u.includes('dev-sw.js'),
+        );
+      const uniqueUrls = Array.from(
+        new Set([
+          ...entries,
+          `${origin}/@vite/client`,
+          `${origin}/@vite-plugin-pwa/pwa-entry-point-loaded`,
+        ]),
+      );
+      await Promise.allSettled(
+        uniqueUrls.map((u) =>
+          fetch(u, { mode: 'cors', credentials: 'same-origin' }),
+        ),
+      );
+    };
+
+    window.addEventListener('load', () => {
+      void navigator.serviceWorker.ready.then(() => {
+        window.setTimeout(() => {
+          if (navigator.serviceWorker.controller) {
+            void warmDevCache();
+          } else {
+            navigator.serviceWorker.addEventListener(
+              'controllerchange',
+              () => {
+                void warmDevCache();
+              },
+              { once: true },
+            );
+          }
+        }, 300);
+      });
+    });
+  }
+}
 
 interface ErrorBoundaryState {
   hasError: boolean;

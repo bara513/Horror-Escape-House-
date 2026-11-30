@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
-import { DIFFICULTY_CONFIGS } from '../game/houseLayout';
+import {
+  CAGE_TIMER_SECONDS,
+  DIFFICULTY_CONFIGS,
+  GAME_MODE_CONFIGS,
+  ONE_DAY_CAGE_TIMER_SECONDS,
+} from '../game/houseLayout';
 import type { OnlinePeerPose } from '../game/sceneManager';
-import type { Difficulty, PlayerSkinId } from '../game/types';
+import type { Difficulty, GameModeId, PlayerSkinId } from '../game/types';
 import type { OnlineRoomRecord, PlayerCloudProfile } from '../services/gameCloud';
 import { subscribeWaitingRooms } from '../services/gameCloud';
 import type { VoiceStateSnapshot } from '../services/voiceChat';
@@ -16,12 +21,13 @@ const SKIN_LABELS_AR: Record<PlayerSkinId, string> = {
 interface OnlineLobbyModalProps {
   profile: PlayerCloudProfile;
   difficulty: Difficulty;
+  gameMode: GameModeId;
   activeRoom: OnlineRoomRecord | null;
   roomPeers: OnlinePeerPose[];
   voiceState: VoiceStateSnapshot;
   onClose: () => void;
   onGoogleLogin: () => Promise<void>;
-  onCreateRoom: (diff: Difficulty, micEnabled: boolean) => Promise<void>;
+  onCreateRoom: (diff: Difficulty, micEnabled: boolean, gameMode: GameModeId) => Promise<void>;
   onJoinRoom: (code: string) => Promise<void>;
   onToggleRoomMic: (enabled: boolean) => Promise<void>;
   onStartRoomGame: () => Promise<void>;
@@ -31,6 +37,7 @@ interface OnlineLobbyModalProps {
 export function OnlineLobbyModal({
   profile,
   difficulty,
+  gameMode,
   activeRoom,
   roomPeers,
   voiceState,
@@ -43,6 +50,7 @@ export function OnlineLobbyModal({
   onLeaveRoom,
 }: OnlineLobbyModalProps) {
   const [selectedDiff, setSelectedDiff] = useState<Difficulty>(difficulty);
+  const [selectedMode, setSelectedMode] = useState<GameModeId>(gameMode);
   const [createMicEnabled, setCreateMicEnabled] = useState(true);
   const [joinCode, setJoinCode] = useState('');
   const [waitingRooms, setWaitingRooms] = useState<OnlineRoomRecord[]>([]);
@@ -167,9 +175,10 @@ export function OnlineLobbyModal({
                 </div>
               </div>
               <div className="text-left">
-                <div className="text-xs font-bold text-[#bba98e]">الصعوبة</div>
+                <div className="text-xs font-bold text-[#bba98e]">الصعوبة والنمط</div>
                 <div className="text-sm font-extrabold text-[#f3e9d6]">
-                  {DIFFICULTY_CONFIGS[activeRoom.difficulty].labelAr}
+                  {DIFFICULTY_CONFIGS[activeRoom.difficulty].labelAr} ·{' '}
+                  {GAME_MODE_CONFIGS[activeRoom.gameMode ?? 'classic'].labelAr}
                 </div>
               </div>
             </div>
@@ -248,8 +257,15 @@ export function OnlineLobbyModal({
             </div>
 
             <div className="text-[11px] font-semibold text-[#c7baa3] bg-[#1a1410] border border-[#3d3126] rounded px-3 py-2 leading-relaxed">
-              قواعد الأونلاين: إذا أمسكت الجدة بأحدكم يُحبس في زنزانة القبو ٤٥ ثانية ليحرره
-              زملاؤه بالضغط على [E]. استخدم أزرار 1–4 لإرسال إشارات سريعة!
+              قواعد الأونلاين:{' '}
+              {activeRoom.difficulty === 'peaceful'
+                ? 'النمط المسالم — استكشاف وتعاون حر دون الجدة (لا يمنح تختيمة).'
+                : `إذا أمسكت الجدة بأحدكم يُحبس في زنزانة القبو ${
+                    (activeRoom.gameMode ?? 'classic') === 'one_day'
+                      ? ONE_DAY_CAGE_TIMER_SECONDS
+                      : CAGE_TIMER_SECONDS
+                  } ثانية ليحرره زملاؤه بالضغط على [E].`}
+              {' '}استخدم أزرار 1–4 لإرسال إشارات سريعة!
             </div>
 
             {activeRoom.hostUid === profile.uid ? (
@@ -286,19 +302,27 @@ export function OnlineLobbyModal({
               <div className="text-xs font-extrabold text-[#e5c17b]">
                 إنشاء غرفة جديدة (أنت صاحب الروم)
               </div>
+              <div className="text-[11px] font-bold text-[#bba98e]">الصعوبة</div>
               <div className="flex flex-wrap gap-1.5">
-                {(['easy', 'normal', 'hard', 'nightmare'] as Difficulty[]).map((d) => (
+                {(['peaceful', 'easy', 'normal', 'hard', 'nightmare'] as Difficulty[]).map((d) => (
                   <button
                     key={d}
                     type="button"
+                    data-testid={`online-diff-${d}`}
                     onClick={() => setSelectedDiff(d)}
                     className="px-2.5 py-1 rounded border text-xs font-bold cursor-pointer"
                     style={{
                       backgroundColor:
-                        selectedDiff === d ? '#8a1c1c' : '#241c17',
+                        selectedDiff === d
+                          ? d === 'peaceful'
+                            ? '#14532d'
+                            : '#8a1c1c'
+                          : '#241c17',
                       borderColor:
                         selectedDiff === d
-                          ? '#d4a24c'
+                          ? d === 'peaceful'
+                            ? '#34d399'
+                            : '#d4a24c'
                           : 'rgba(130, 108, 86, 0.35)',
                       color: '#f3e9d6',
                     }}
@@ -306,6 +330,33 @@ export function OnlineLobbyModal({
                     {DIFFICULTY_CONFIGS[d].labelAr}
                   </button>
                 ))}
+              </div>
+
+              <div className="text-[11px] font-bold text-[#bba98e]">مود اللعب</div>
+              <div className="flex flex-wrap gap-1.5">
+                {(['classic', 'blackout', 'turbo', 'one_day'] as GameModeId[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    data-testid={`online-mode-${m}`}
+                    onClick={() => setSelectedMode(m)}
+                    className="px-2.5 py-1 rounded border text-xs font-bold cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        selectedMode === m ? '#4a3114' : '#241c17',
+                      borderColor:
+                        selectedMode === m
+                          ? '#f4c44e'
+                          : 'rgba(130, 108, 86, 0.35)',
+                      color: '#f3e9d6',
+                    }}
+                  >
+                    {GAME_MODE_CONFIGS[m].labelAr}
+                  </button>
+                ))}
+              </div>
+              <div className="text-[10px] font-semibold text-[#d9b87c]">
+                {GAME_MODE_CONFIGS[selectedMode].shortDescAr}
               </div>
 
               {/* Host Mic Preference before creating room */}
@@ -341,7 +392,7 @@ export function OnlineLobbyModal({
                 data-testid="online-create-room-btn"
                 disabled={busy}
                 onClick={() =>
-                  handleAction(() => onCreateRoom(selectedDiff, createMicEnabled))
+                  handleAction(() => onCreateRoom(selectedDiff, createMicEnabled, selectedMode))
                 }
                 className="w-full py-2.5 rounded border text-sm font-extrabold cursor-pointer"
                 style={{
@@ -419,6 +470,7 @@ export function OnlineLobbyModal({
                         </div>
                         <div className="text-[11px] font-semibold text-[#bba98e]">
                           {DIFFICULTY_CONFIGS[room.difficulty].labelAr} ·{' '}
+                          {GAME_MODE_CONFIGS[room.gameMode ?? 'classic'].labelAr} ·{' '}
                           <span dir="ltr">
                             {room.playerCount}/{room.maxPlayers}
                           </span>
